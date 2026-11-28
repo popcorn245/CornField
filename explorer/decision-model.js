@@ -6,7 +6,7 @@
  * review.js is the half that touches the page; the words and the choices are here so each row of the spec's two tables is a test.
  *
  * The facts come from `GET /proposals/<slug>/decision` (server/decision.js): `{ pull: { number, draft, head }, checks: { total, passed, running,
- * failed: [names] } | null, lands, landing, run: null | { kind, transport, runner, lastSeen, open, fired } }`. Everything in them from the forge (names) is text,
+ * failed: [names] } | null, lands, landing, waiting: null | { others: [slugs] }, run: null | { kind, transport, runner, lastSeen, open, fired } }`. Everything in them from the forge (names) is text,
  * and it only ever becomes text: this module builds strings, never markup. The server decides; these words are a courtesy before the click.
  *
  *   decide(input)            { line, approve: 'allowed' | 'asks' | 'done' | 'refused' | 'reading', reasons, ask, askButton }
@@ -97,9 +97,21 @@ function pullWords(facts) {
   return lands ? `Approve posts an approval on PR #${n} and lands it.` : `${head} It does not land it.`;
 }
 
+/**
+ * "This PR also holds 0041-planner, which is not approved: landing waits for it." An approval that started no landing because the PR holds other
+ * proposals not approved as they are now (#301). The slugs are the PR's file names, as text.
+ */
+export function waitingWords(facts) {
+  const others = facts && facts.waiting && Array.isArray(facts.waiting.others) ? facts.waiting.others.map(oneLine).filter(Boolean) : [];
+  if (!others.length) return '';
+  const one = others.length === 1;
+  return `This PR also holds ${nameList(others)}, which ${one ? 'is' : 'are'} not approved: landing waits for ${one ? 'it' : 'them'}.`;
+}
+
 /** The line while Approve reads Approved: what stands, and what makes it live again */
 function doneWords(n, facts) {
-  const landing = facts && facts.landing ? ' Its landing waits for the checks.' : '';
+  const waits = waitingWords(facts);
+  const landing = waits ? ` ${waits}` : facts && facts.landing ? ' Its landing waits for the checks.' : '';
   return `An approval of this version of PR #${n} stands.${landing} A push makes Approve live again.`;
 }
 
@@ -168,7 +180,7 @@ export function decide({ source, facts, factsState, review = null, edits = 0, fo
   }
   const reasons = askReasons({ facts, edits, form });
   const run = facts.run ? runWords(facts.run, now) : '';
-  const line = tail(pullWords(facts), run, editsWords(edits), played);
+  const line = tail(pullWords(facts), facts.lands ? waitingWords(facts) : '', run, editsWords(edits), played);
   // Approve does nothing now (an approval of this version stands): the line says that, not what a press would post
   if (done) return { line: tail(doneWords(n, facts), played), approve: 'done', reasons, ask: '' };
   return { line, approve: reasons.length ? 'asks' : 'allowed', reasons, ask: askWords(reasons) };

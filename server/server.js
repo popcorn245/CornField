@@ -331,11 +331,13 @@ export function createCornfieldServer(config, opts = {}) {
   const decisionFacts = {
     lands: !!config.approveLands,
     landing: null,
+    waiting: null,
     run: approvalRun ? { kind: approvalRun[1].kind, transport: config.agents?.transport ?? 'forge', presence: async () => runnerPresence(await auth.store(), (opts.now ?? Date.now)(), runnerQuietAfterMs(config)) } : null,
   };
   const lander = config.approveLands ? createLander({ config, where, auth, hooks, now: opts.now, timer: opts.landTimer }) : null;
   if (lander) {
     decisionFacts.landing = (n) => lander.pending(n);
+    decisionFacts.waiting = (n, sha) => lander.waiting(n, sha);
     // What a restart left waiting: looked at again, in the background
     lander.resume().catch((err) => console.error(`[cornfield] pending landings could not be picked up: ${err instanceof Error ? err.message : err}`));
   }

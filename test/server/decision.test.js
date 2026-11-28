@@ -171,7 +171,7 @@ describe('the facts of a decision', () => {
   describe('the facts, one state at a time', () => {
     it('a ready PR with its checks passed, landing off: no landing, no run', async () => {
       await boot();
-      expect(await decision()).toEqual({ pull: { number: 40, draft: false, head: HEAD }, checks: { total: 1, passed: 1, running: 0, failed: [] }, lands: false, landing: null, run: null });
+      expect(await decision()).toEqual({ pull: { number: 40, draft: false, head: HEAD }, checks: { total: 1, passed: 1, running: 0, failed: [] }, lands: false, landing: null, waiting: null, run: null });
     });
 
     it('counts a running check, and names a failed or cancelled one', async () => {

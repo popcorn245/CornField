@@ -152,7 +152,7 @@ What happens, once the review comment is on the PR (the review's own answer does
    - the PR is closed or was merged elsewhere: done, nothing more to say;
    - its head is not the commit that was approved (**a push after the approval**): cancelled, and the pushed commit never lands. The approval covered another version of the proposal; approve again;
    - a check is red: **left open: `<check>` failed**;
-   - the PR holds **another proposal** that is not approved by a maintainer as it is now (at its current SHA-256): it waits, and says nothing. A PR with several proposals lands only once every one of them is approved; approving one does not start a landing until the last is;
+   - the PR holds **another proposal** that is not approved by a maintainer as it is now (at its current SHA-256): it waits. A PR with several proposals lands only once every one of them is approved; approving one does not start a landing until the last is. An approval that starts no landing for this says why: one comment on the PR names the other proposals, the audit table has a `landing` row in state `waiting`, and the line above Approve reads "This PR also holds X, which is not approved: landing waits for it.";
    - every check is green and the forge says it is mergeable: it lands, with the same `forge.merge(n, { onlyIfGreen: true, sha })` as **Land it**, pinned to the approved head, by the repo's `forge.mergeMethod`, firing the same `pr.landed` [hook](config.md#hooks). A merge the forge refuses for good (a conflict, a method it does not allow) leaves it open in the forge's words;
    - 60 minutes pass: left open;
    - otherwise (checks still running, the forge still working out whether it can merge, a draft, a forge that did not answer) it waits.

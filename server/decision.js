@@ -6,13 +6,15 @@
  * the server's own checks (server/submit-review.js) are the rule whatever the page does with it.
  *
  *   { pull: { number, draft, head }, checks: { total, passed, running, failed: [names] } | null,
- *     lands: boolean, landing: { by, since } | null, run: null | { kind, transport, runner, lastSeen, quietAfterMs, open, fired } }
+ *     lands: boolean, landing: { by, since } | null, waiting: { others: [slugs] } | null, run: null | { kind, transport, runner, lastSeen, quietAfterMs, open, fired } }
  *
  * - `pull`: the PR, read from the forge. A PR that is not open, or that does not hold the proposal, is 404.
  * - `checks`: the checks on the PR's head, counted: `passed` is the ones that finished green (`success`), `running` the queued and running,
  *   `failed` the names of the ones that failed or were cancelled (text from the forge: the page sets it as text). `null` when the forge
  *   could not list them (the pull is still answered; the line then says it could not read them).
  * - `lands`: `proposals.approveLands` is on; `landing`: a landing is waiting on this PR now (Cancel landing, spec 0007 D3).
+ * - `waiting`: the last approval at this head started no landing, because the PR also holds other proposals not approved as they are now
+ *   (`others`, their slugs, text from the PR's file names): the line above Approve names them (#301). What the lander kept; the forge is not asked.
  * - `run`: what an approval would ask for, from `agents.on['spec.approved']`, or null. `runner` is `online`, `quiet` (it polled once, not within
  *   the window) or `never` on the pull transport (the only one with runners that ask), and null on the forge and push transports. `open` is the
  *   id of a run already open on the PR or the proposal, and `fired` says the trigger already asked for a run at this head: either way an approval
@@ -82,11 +84,12 @@ export function countChecks(checks) {
  * @param {{ proposals: string }} where
  * @param {{ slug: string, n: number, fresh?: boolean, now?: () => number,
  *   lands?: boolean, landing?: (n: number) => ({ by: string, since: string } | null) | null,
+ *   waiting?: (n: number, sha: string) => ({ others: string[] } | null) | null,
  *   run?: null | { kind: string, transport: string, presence: () => Promise<null | { online: boolean, lastSeen: string | null, quietAfterMs: number }>,
  *     already?: (n: number, slug: string, headSha: string) => Promise<{ open: string | null, fired: boolean }> } }} opts
  * @returns {Promise<object>} the answer; throws a ForgeError (`not-found` when the PR is not open or does not hold the proposal)
  */
-export async function readDecision(forge, where, { slug, n, fresh = false, now = Date.now, lands = false, landing = null, run = null }) {
+export async function readDecision(forge, where, { slug, n, fresh = false, now = Date.now, lands = false, landing = null, waiting = null, run = null }) {
   const { pull, checks } = await readPull(forge, where, n, { fresh, now });
   if (pull.state !== 'open') throw new ForgeError(`Pull request #${n} is not open.`, { code: 'not-found' });
   const folder = folderOf(where);
@@ -107,11 +110,13 @@ export async function readDecision(forge, where, { slug, n, fresh = false, now =
     }
   }
   const landingNow = landing ? landing(n) : null;
+  const waitingNow = !landingNow && waiting ? waiting(n, pull.head.sha) : null;
   return {
     pull: { number: n, draft: !!pull.draft, head: pull.head.sha },
     checks: countChecks(checks),
     lands: !!lands,
     landing: landingNow ? { by: landingNow.by, since: landingNow.since } : null,
+    waiting: waitingNow && waitingNow.others.length ? { others: waitingNow.others.map((o) => String(o).slice(0, 80)).slice(0, NAMES_MAX) } : null,
     run: runOut,
   };
 }
