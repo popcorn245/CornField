@@ -22,8 +22,10 @@
  *   the PR is closed or merged        done (landed elsewhere, or closed: nothing to say)
  *   its head is not the approved sha  cancelled, "a push after approval" (the approval covered another version)
  *   a check is red                    left open: <check> failed
- *   another proposal not approved     waits, saying nothing (a PR with several proposals lands only once every one of them
- *                                     is approved by a maintainer at its current SHA-256, `allApproved`)
+ *   another proposal not approved     waits (a PR with several proposals lands only once every one of them is approved by a
+ *                                     maintainer at its current SHA-256, `allApproved`). Found at `start`, no landing begins
+ *                                     and it says so: a `waiting` audit row, a log line, one comment naming them, and the
+ *                                     line above Approve (`waiting`, #301); found at a later look, it waits saying nothing
  *   green, not a draft, mergeable     lands, pinned to the approved sha
  *   the time is up                    left open: timed out
  *
@@ -61,6 +63,11 @@ const NAME_MAX = 80;
 
 const iso = (ms) => new Date(ms).toISOString();
 const oneLine = (v, max) => String(v).replace(/\s+/g, ' ').trim().slice(0, max);
+/** "proposal 0041-planner in this PR is not approved as it is now": the why of a landing that waits on others (#301) */
+export function othersWords(others) {
+  if (others.length === 1) return `proposal ${others[0]} in this PR is not approved as it is now`;
+  return `proposals ${others.slice(0, -1).join(', ')} and ${others[others.length - 1]} in this PR are not approved as they are now`;
+}
 
 /**
  * @param {{
@@ -80,6 +87,8 @@ export function createLander({ config, where, auth, hooks = null, now = Date.now
   const targetOf = (pull) => `${repo}#${pull}`;
   /** The landings being waited for in this process, by pull request */
   const jobs = new Map();
+  /** The approvals that started no landing, waiting on other proposals of their PR, by pull request (#301) */
+  const waits = new Map();
   /** The looks in flight, so a test (and a shutdown) can wait for them */
   const looking = new Set();
   let closed = false;
@@ -124,21 +133,52 @@ export function createLander({ config, where, auth, hooks = null, now = Date.now
   });
 
   /**
-   * Whether every proposal the PR holds at its head has, as its latest review by a maintainer, an approval of the file as it
-   * is now (its SHA-256). Approving one proposal of a PR that holds several does not land the others.
+   * The proposals the PR holds at its head whose latest review by a maintainer is not an approval of the file as it is now (its
+   * SHA-256), by slug; null when it holds none. Approving one proposal of a PR that holds several does not land the others.
    * @param {import('./forge.js').Forge} forge
    * @param {import('./forge.js').Pull} pull read fresh from the forge
+   * @returns {Promise<string[] | null>}
    */
-  async function allApproved(forge, pull) {
+  async function notApproved(forge, pull) {
     const entries = await pullProposals(forge, folder, pull);
-    if (!entries.length) return false;
+    if (!entries.length) return null;
     const comments = await forge.comments(pull.number);
+    const out = [];
     for (const e of entries) {
       const review = await latestReview(forge, pull.number, e.slug, comments);
-      if (!review || review.verdict !== 'approved' || typeof review.proposal !== 'string') return false;
-      if (review.proposal !== proposalHash(await readPullProposal(forge, folder, e))) return false;
+      const ok = !!review && review.verdict === 'approved' && typeof review.proposal === 'string' && review.proposal === proposalHash(await readPullProposal(forge, folder, e));
+      if (!ok) out.push(e.slug);
     }
-    return true;
+    return out;
+  }
+
+  /** Whether every proposal the PR holds at its head is approved as it is now (see `notApproved`) */
+  async function allApproved(forge, pull) {
+    const left = await notApproved(forge, pull);
+    return left !== null && left.length === 0;
+  }
+
+  /**
+   * An approval that started no landing because other proposals of the PR are not approved as they are now (#301): a row in
+   * `actions` (`landing`, state `waiting`), a line in the log and one comment on the PR naming them, and what the line above
+   * Approve shows (`waiting`). The same approval at the same head, waiting on the same proposals, says it once.
+   */
+  async function hold(forge, { pull, slug, sha, who }, others) {
+    const had = waits.get(pull);
+    const same = had && had.sha === sha && had.others.join('\n') === others.join('\n');
+    waits.set(pull, { pull, slug, sha, others, by: who.login, since: iso(now()) });
+    if (same) return;
+    const job = { pull, slug, sha, login: who.login };
+    const why = othersWords(others);
+    log(`#${pull} waits`, why);
+    await audit(job, { state: 'waiting', others }, null, { state: 'waiting', why });
+    const names = others.map((o) => `\`${o}\``);
+    const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+    try {
+      await postNote(forge, pull, `Landing on approval waits: this pull request also holds ${list}, which ${others.length === 1 ? 'is' : 'are'} not approved as ${others.length === 1 ? 'it is' : 'they are'} now. \`${slug}\` lands once every proposal in it is approved.`);
+    } catch (err) {
+      log(`the comment on #${pull} could not be posted`, err);
+    }
   }
 
   /** One look at the PR. Resolves when it has ended the landing or decided to wait. */
@@ -264,12 +304,22 @@ export function createLander({ config, where, auth, hooks = null, now = Date.now
   async function start({ pull, slug, sha, who }) {
     if (closed) return;
     // A PR that holds other proposals not approved as they are now: this approval does not start a landing (the last
-    // approval does). Asked fresh of the forge; a forge that cannot say now is asked again at every look before the merge.
+    // approval does), and says so. Asked fresh of the forge; a forge that cannot say now is asked again at every look before the merge.
+    let held = null;
     try {
       const forge = await auth.forgeForUser(String(who.userId));
       const now_ = await forge.pull(pull);
-      if (now_.state === 'open' && now_.head.sha.toLowerCase() === sha.toLowerCase() && !(await allApproved(forge, now_))) return;
+      if (now_.state === 'open' && now_.head.sha.toLowerCase() === sha.toLowerCase()) {
+        const left = await notApproved(forge, now_);
+        if (left === null) return;
+        const others = left.filter((s) => s !== slug);
+        // The approved one itself not approved as it is now (a review posted since): nothing to name, nothing started
+        if (left.includes(slug)) return;
+        if (others.length) held = { forge, others };
+      }
     } catch { /* the looks decide */ }
+    if (held) return hold(held.forge, { pull, slug, sha: sha.toLowerCase(), who }, held.others);
+    waits.delete(pull);
     const row = { repo, pull, slug, sha: sha.toLowerCase(), user_id: String(who.userId), login: who.login, started: iso(now()), state: /** @type {LandingState} */ ('pending') };
     (await auth.store()).prepare("INSERT INTO landings (repo, pull, slug, sha, user_id, login, started, state) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending') ON CONFLICT(repo, pull) DO UPDATE SET slug = excluded.slug, sha = excluded.sha, user_id = excluded.user_id, login = excluded.login, started = excluded.started, state = 'pending'")
       .run(repo, pull, row.slug, row.sha, row.user_id, row.login, row.started);
@@ -312,6 +362,16 @@ export function createLander({ config, where, auth, hooks = null, now = Date.now
   }
 
   /**
+   * What an approval of PR `pull` is waiting on, at head `sha`, or null: the other proposals of the PR not approved as they are
+   * now, when the last approval there started no landing (#301).
+   * @returns {{ pull: number, slug: string, sha: string, others: string[], by: string, since: string } | null}
+   */
+  function waiting(pull, sha) {
+    const w = waits.get(pull);
+    return w && (sha === undefined || w.sha === String(sha).toLowerCase()) ? { ...w, others: [...w.others] } : null;
+  }
+
+  /**
    * A maintainer stops a landing. Posts the one comment, as them. False when nothing was waiting.
    * @param {number} pull
    * @param {{ forge: import('./forge.js').Forge, login: string }} by
@@ -335,9 +395,10 @@ export function createLander({ config, where, auth, hooks = null, now = Date.now
     closed = true;
     for (const job of jobs.values()) if (job.timer !== null) timer.clearTimeout(job.timer);
     jobs.clear();
+    waits.clear();
   }
 
-  return { start, resume, pending, cancel, idle, close };
+  return { start, resume, pending, waiting, cancel, idle, close };
 }
 
 /** @typedef {ReturnType<typeof createLander>} Lander */

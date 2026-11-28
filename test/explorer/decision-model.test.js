@@ -163,6 +163,13 @@ describe('when Approve allows, asks, or is refused (D2)', () => {
     expect(line(facts(), { review: { verdict: 'approved', current: true } }).approve).toBe('done');
     expect(line(facts(), { review: { verdict: 'approved', current: true } }).line).toBe('An approval of this version of PR #23 stands. A push makes Approve live again.');
     expect(line(facts({ landing: { by: 'm', since: 'x' } }), { review: { verdict: 'approved', current: true } }).line).toBe('An approval of this version of PR #23 stands. Its landing waits for the checks. A push makes Approve live again.');
+  });
+  it('an approval that waits on another proposal of the PR names it (#301)', () => {
+    const waits = facts({ lands: true, waiting: { others: ['0041-planner'] } });
+    expect(line(waits, { review: { verdict: 'approved', current: true } }).line).toBe('An approval of this version of PR #23 stands. This PR also holds 0041-planner, which is not approved: landing waits for it. A push makes Approve live again.');
+    expect(line(facts({ lands: true, waiting: { others: ['0041-planner', '0042-pantry'] } }), { review: { verdict: 'approved', current: true } }).line).toContain('This PR also holds 0041-planner and 0042-pantry, which are not approved: landing waits for them.');
+    // before this maintainer's own approval (another's waits): the line says it too
+    expect(line(waits).line).toBe('Approve posts an approval on PR #23 and lands it. This PR also holds 0041-planner, which is not approved: landing waits for it.');
     expect(line(facts(), { review: { verdict: 'approved', current: false } }).approve).toBe('allowed');
     expect(line(facts(), { review: { verdict: 'notes' } }).approve).toBe('allowed');
     // reading again after the push: the approval no longer stands, and the facts say what to do now

@@ -206,7 +206,9 @@ export function isRepeat(standing, review, login) {
 }
 
 /** Whether a landing on approval already waits on PR `n` at this head (so an approval again would begin nothing new) */
-export const stillLanding = (lander, n, sha) => String(lander.pending(n)?.sha ?? '').toLowerCase() === String(sha).toLowerCase();
+export const stillLanding = (lander, n, sha) => String(lander.pending(n)?.sha ?? '').toLowerCase() === String(sha).toLowerCase()
+  // or, with other proposals of the PR not approved, this approval waits for them at this head (#301): approving again would start nothing new
+  || !!lander.waiting?.(n, sha);
 
 /**
  * Whether a review that stands is an approval of exactly this: the proposal file as the head holds it and its mockups (what an approval covers).

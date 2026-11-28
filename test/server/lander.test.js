@@ -17,7 +17,7 @@
  *   - the time running out leaves it open; a maintainer can cancel it from the page (same origin only)
  * No real forge, app or token.
  */
-import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -305,22 +305,39 @@ describe('landing on approval', () => {
       await until('the merge', () => world.merges.length === 1);
     });
 
-    it('does not land a PR that holds several proposals until every one is approved at its current hash, and says nothing meanwhile', async () => {
+    it('does not land a PR that holds several proposals until every one is approved at its current hash, and says why it waits (#301)', async () => {
       const OTHER = '0041-planner';
       world.others = { [`docs/specs/proposals/${OTHER}.json`]: proposalOf('Planner') };
       await boot();
-      await approveByButton(); // 0040 only
-      await settle();
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        await approveByButton(); // 0040 only
+        await until('the waiting row', () => audit('landing').length === 1);
+        await until('the comment', () => notes().length === 1);
+        expect(errors.mock.calls.map((c) => String(c[0]))).toContain(`[cornfield] landing on approval: #40 waits: proposal ${OTHER} in this PR is not approved as it is now`);
+      } finally {
+        errors.mockRestore();
+      }
       expect(world.merges).toEqual([]);
-      expect(notes()).toEqual([]);
       expect(landings()).toEqual([]); // not started: another proposal of the PR is not approved
       expect(timer.waiting()).toEqual([]);
+      // an audit row, and one comment naming the other proposal
+      expect(audit('landing')).toEqual([expect.objectContaining({ login: 'maintainer-one', target: 'owner/name#40', request: { slug: SLUG, sha: HEAD, state: 'waiting', others: [OTHER] }, answer: { state: 'waiting', why: `proposal ${OTHER} in this PR is not approved as it is now` } })]);
+      expect(notes().map((c) => c.body)).toEqual([`Landing on approval waits: this pull request also holds \`${OTHER}\`, which is not approved as it is now. \`${SLUG}\` lands once every proposal in it is approved.`]);
+      // the line above Approve says the same, and Approve reads Approved: pressing it again posts nothing and says nothing again
+      const facts = await page('GET', `/proposals/${SLUG}/decision?source=pull%2F40&fresh=1`);
+      expect(facts.json).toMatchObject({ landing: null, waiting: { others: [OTHER] } });
+      expect((await page('GET', REVIEW)).json).toMatchObject({ verdict: 'approved', current: true });
+      expect((await page('PUT', REVIEW, { verdict: 'approved', note: '', edits: [] })).json).toMatchObject({ posted: false });
+      await settle();
+      expect(notes()).toHaveLength(1);
+      expect(audit('landing')).toHaveLength(1);
       // the other one approved too: that approval starts the landing, and it lands
       const res = await page('PUT', `/proposals/${OTHER}/review?source=pull%2F40`, { verdict: 'approved', note: '', edits: [] });
       expect(res.status, res.text).toBe(200);
       await until('the merge', () => world.merges.length === 1);
       expect(world.merges[0].sha).toBe(HEAD);
-      expect(notes()).toEqual([]);
+      expect(notes()).toHaveLength(1); // the landing itself posts nothing
     });
 
     it('a landing that started waits, and does not merge, once another proposal of the PR is no longer approved', async () => {
@@ -329,6 +346,7 @@ describe('landing on approval', () => {
       world.checks = [check('test', 'in_progress', null)];
       await boot();
       await page('PUT', `/proposals/${OTHER}/review?source=pull%2F40`, { verdict: 'approved', note: '', edits: [] });
+      await until('the waiting comment', () => notes().length === 1); // OTHER waits on 0040, and says so
       await approveByButton(); // both approved: the landing starts, and waits for the checks
       await until('waiting', () => landings()[0]?.state === 'pending' && timer.waiting().length === 1);
       // the other proposal is sent back meanwhile, then the checks pass
@@ -337,7 +355,7 @@ describe('landing on approval', () => {
       timer.fire();
       await until('the next look to wait', () => timer.waiting().length === 1);
       expect(world.merges).toEqual([]);
-      expect(notes()).toEqual([]);
+      expect(notes()).toHaveLength(1); // a landing that started and then waits says nothing more
       expect(landings()[0].state).toBe('pending');
     });
 
