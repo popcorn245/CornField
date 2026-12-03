@@ -1,0 +1,167 @@
+{
+  "version": 1,
+  "spec": "0017",
+  "title": "Memory",
+  "summary": "A built-in memory source shows what a project's Cognee knows, as a Memory view beside the map: first Cognee's own page in a sandboxed frame, seeded by the node picked, then cornfield's own drawing joined to the map. To get there a source may add a view, every plugin fails the same way, and a proxy route can be narrowed to GET under one path and keyed from the server's environment.",
+  "nodes": {
+    "add": [
+      {
+        "id": "pkg-memory",
+        "label": "plugins/memory",
+        "type": "pkg",
+        "file": "plugins/memory",
+        "desc": "The memory plugin: a source over a Cognee graph, read only (spec 0017)."
+      },
+      {
+        "id": "core-plugins-memory-browser",
+        "label": "browser.js",
+        "type": "core",
+        "parent": "pkg-memory",
+        "file": "plugins/memory/browser.js",
+        "desc": "The memory source's browser half: the Memory view, Cognee's page in a sandboxed frame seeded by the selected node, with Refresh (spec 0017 D5, D7)."
+      },
+      {
+        "id": "core-explorer-plugin-views",
+        "label": "plugin-views.js",
+        "type": "core",
+        "parent": "pkg-explorer",
+        "file": "explorer/plugin-views.js",
+        "desc": "Views a source adds: its header button, showing and hiding it with the selected node, and the one failure card every plugin shares (spec 0017 D2, D3)."
+      },
+      {
+        "id": "page-doc-docs-memory",
+        "label": "/docs/memory",
+        "type": "page",
+        "parent": "app-docs",
+        "file": "docs/memory.md",
+        "desc": "Memory: setting up the memory source over a Cognee, its proxy route and key (docs/memory.md)."
+      }
+    ],
+    "change": [
+      {
+        "id": "core-server-proxy",
+        "set": {
+          "desc": "Same-origin paths for a source. A string entry sends a prefix on as it is; an object entry maps it under one upstream path, allows only its methods (GET by default), adds headers from the server's environment, and serves an HTML answer sandboxed (spec 0017 D4)."
+        },
+        "why": "a source can reach a keyed service without the browser holding the key, and only the routes it reads"
+      },
+      {
+        "id": "core-core-config",
+        "set": {
+          "desc": "cornfield.config.js: what a repo tells cornfield, now with any named source and the proxy's object form. (core/config.js)"
+        },
+        "why": "validate checks the object form of a proxy entry and sources under any name"
+      },
+      {
+        "id": "core-explorer-plugins",
+        "set": {
+          "desc": "The sources a repo's cornfield.config.js names, loaded in the browser: their live source, floor renderer, checker, and now a view of their own. (explorer/plugins.js)"
+        },
+        "why": "a source may add a view instead of filling a fifth fixed slot"
+      },
+      {
+        "id": "core-explorer-panel-sections",
+        "set": {
+          "desc": "The node panel's sections and its ⋯ menu on an instance (spec 0015 D4), with Open in Memory when a memory view is offered (spec 0017 D7)."
+        },
+        "why": "open what is remembered about the node picked"
+      }
+    ]
+  },
+  "edges": {
+    "add": [
+      {
+        "from": "core-explorer-plugins",
+        "to": "core-plugins-memory-browser",
+        "label": "loads"
+      },
+      {
+        "from": "core-explorer-plugin-views",
+        "to": "core-explorer-plugins",
+        "label": "imports"
+      },
+      {
+        "from": "core-explorer-panel-sections",
+        "to": "core-explorer-plugin-views",
+        "label": "opens a view"
+      },
+      {
+        "from": "core-plugins-memory-browser",
+        "to": "core-server-proxy",
+        "label": "GET /memory/ (Cognee's visualize routes)"
+      },
+      {
+        "from": "core-server-proxy",
+        "to": "core-core-config",
+        "label": "reads the proxy entries"
+      },
+      {
+        "from": "page-doc-docs-config",
+        "to": "page-doc-docs-memory",
+        "label": "links"
+      }
+    ]
+  },
+  "links": [
+    {
+      "label": "Issue #303: the questions this answers",
+      "href": "https://github.com/popcorn245/cornfield/issues/303"
+    },
+    {
+      "label": "Cognee: graph visualization",
+      "href": "https://docs.cognee.ai/guides/graph-visualization"
+    }
+  ],
+  "scenarios": [
+    {
+      "id": "open-memory-on-a-node",
+      "title": "A maintainer opens what is remembered about a node",
+      "actor": "maintainer",
+      "steps": [
+        {
+          "node": "core-explorer-panel-sections",
+          "text": "On the map, the maintainer picks a node and chooses Open in Memory in its panel."
+        },
+        {
+          "edge": { "from": "core-explorer-panel-sections", "to": "core-explorer-plugin-views" },
+          "text": "The Memory view opens with the picked node's label as its seed."
+        },
+        {
+          "node": "core-plugins-memory-browser",
+          "text": "The memory source frames Cognee's page for the repo's dataset, sandboxed: an opaque origin, no cookies, no calls to cornfield."
+        },
+        {
+          "edge": { "from": "core-plugins-memory-browser", "to": "core-server-proxy" },
+          "text": "The frame asks /memory/?dataset_id=…&query=… on cornfield's own origin."
+        },
+        {
+          "node": "core-server-proxy",
+          "text": "The proxy maps it under Cognee's visualize path, adds the key from its environment, and serves the page with cornfield's sandbox policy. Cognee's Graph, Schema, Memory and Semantic tabs show what is known around the node."
+        }
+      ]
+    },
+    {
+      "id": "the-key-stays-on-the-server",
+      "title": "The key never reaches the browser, and nothing can write",
+      "actor": "maintainer",
+      "steps": [
+        {
+          "node": "core-core-config",
+          "text": "The config names the route and the environment variable that holds the key, never the key."
+        },
+        {
+          "edge": { "from": "core-server-proxy", "to": "core-core-config" },
+          "text": "validate refuses a keyed route that allows more than GET and HEAD."
+        },
+        {
+          "node": "core-server-proxy",
+          "text": "A POST to /memory/, or a path that tries to climb out with .., is refused before it reaches Cognee; remember, forget and cognify are not under the mapped path at all."
+        },
+        {
+          "node": "core-explorer-plugin-views",
+          "text": "With the variable unset the route answers 503 with the reason, and the Memory view shows the one failure card every plugin shares. The map keeps working."
+        }
+      ]
+    }
+  ]
+}
