@@ -2,7 +2,7 @@
   "version": 1,
   "spec": "0017",
   "title": "Memory",
-  "summary": "A built-in memory source shows what a project's Cognee knows, as a Memory view beside the map: first Cognee's own page in a sandboxed frame, seeded by the node picked, then cornfield's own drawing joined to the map. To get there a source may add a view, every plugin fails the same way, and a proxy route can be narrowed to GET under one path and keyed from the server's environment.",
+  "summary": "A built-in memory source shows what a project's Cognee knows, as a Memory view beside the map: first Cognee's own page in a sandboxed frame, seeded by the node picked, then cornfield's own drawing joined to the map. To get there a source may add a view, every plugin fails the same way, and a proxy route can be narrowed to GET on a listed set of paths, scoped by query values the server sets, and keyed from the server's environment.",
   "nodes": {
     "add": [
       {
@@ -41,7 +41,7 @@
       {
         "id": "core-server-proxy",
         "set": {
-          "desc": "Same-origin paths for a source. A string entry sends a prefix on as it is; an object entry maps it under one upstream path, allows only its methods (GET by default), adds headers from the server's environment, and serves an HTML answer sandboxed (spec 0017 D4)."
+          "desc": "Same-origin paths for a source. A string entry sends a prefix on as it is; an object entry maps it under one upstream path, answers only its listed subpaths and methods (GET and HEAD by default), sets query values the browser cannot change, keeps redirects inside, adds headers from the server's environment, may cache, and serves an HTML answer sandboxed with the mockups policy (spec 0017 D4)."
         },
         "why": "a source can reach a keyed service without the browser holding the key, and only the routes it reads"
       },
@@ -55,16 +55,16 @@
       {
         "id": "core-explorer-plugins",
         "set": {
-          "desc": "The sources a repo's cornfield.config.js names, loaded in the browser: their live source, floor renderer, checker, and now a view of their own. (explorer/plugins.js)"
+          "desc": "The sources a repo's cornfield.config.js names, loaded in the browser: their live source, floor renderer, checker, and now a view of their own, which says which nodes it opens on. (explorer/plugins.js)"
         },
         "why": "a source may add a view instead of filling a fifth fixed slot"
       },
       {
         "id": "core-explorer-panel-sections",
         "set": {
-          "desc": "The node panel's sections and its ⋯ menu on an instance (spec 0015 D4), with Open in Memory when a memory view is offered (spec 0017 D7)."
+          "desc": "The node panel's sections and its ⋯ menu on an instance (spec 0015 D4), with Open in ‹view› for each source view that opens on the picked node (spec 0017 D2)."
         },
-        "why": "open what is remembered about the node picked"
+        "why": "open a plugin's view on the node picked, without the panel knowing any plugin"
       }
     ]
   },
@@ -124,7 +124,7 @@
         },
         {
           "edge": { "from": "core-explorer-panel-sections", "to": "core-explorer-plugin-views" },
-          "text": "The Memory view opens with the picked node's label as its seed."
+          "text": "The Memory view opens with the picked node's description (else its file, else its label) as its seed, and says it is loading."
         },
         {
           "node": "core-plugins-memory-browser",
@@ -132,11 +132,11 @@
         },
         {
           "edge": { "from": "core-plugins-memory-browser", "to": "core-server-proxy" },
-          "text": "The frame asks /memory/?dataset_id=…&query=… on cornfield's own origin."
+          "text": "The frame asks /memory/?query=… on cornfield's own origin."
         },
         {
           "node": "core-server-proxy",
-          "text": "The proxy maps it under Cognee's visualize path, adds the key from its environment, and serves the page with cornfield's sandbox policy. Cognee's Graph, Schema, Memory and Semantic tabs show what is known around the node."
+          "text": "The proxy maps it under Cognee's visualize path, sets the repo's dataset_id itself, adds the key from its environment, and serves the page (from its cache if it was asked a minute ago) with the mockups sandbox policy. Cognee's Graph, Schema, Memory and Semantic tabs show what is known around the node."
         }
       ]
     },
@@ -147,7 +147,7 @@
       "steps": [
         {
           "node": "core-core-config",
-          "text": "The config names the route and the environment variable that holds the key, never the key."
+          "text": "The config names the route, its subpaths, its dataset and the environment variable that holds the key, never the key."
         },
         {
           "edge": { "from": "core-server-proxy", "to": "core-core-config" },
@@ -155,7 +155,7 @@
         },
         {
           "node": "core-server-proxy",
-          "text": "A POST to /memory/, or a path that tries to climb out with .., is refused before it reaches Cognee; remember, forget and cognify are not under the mapped path at all."
+          "text": "A POST to /memory/, a path that tries to climb out with .., or a subpath not listed (/memory/brains, /memory/live-events) is refused before it reaches Cognee; a dataset_id the browser sends is replaced by the config's. remember, forget and cognify are not under the mapped path at all."
         },
         {
           "node": "core-explorer-plugin-views",
