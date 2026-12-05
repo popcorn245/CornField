@@ -25,6 +25,7 @@ export default {
   proxy: { '/api/': 'http://127.0.0.1:3245' },
   importMap: {},
   history: true,   // read the repo's git history (see History below)
+  words: { glossary: 'GLOSSARY.md' },   // the project's glossary (see Words below)
   dataDir: null,
 };
 ```
@@ -56,6 +57,8 @@ export default {
 | `embed` | `{ origins: [] }` (the default: none): the exact origins of other apps of yours (`https://tasks.example.com`; `https` only, `http` for `localhost`, `*.localhost`, `127.0.0.1` and `[::1]`; no path, no wildcard) whose pages may read the map and the proposals, and decide a review, as the maintainer signed in to cornfield in the same browser. **Every script on a listed origin can ask as that maintainer**: list only an app you trust with your login. [Embedding](embedding.md) |
 | `proxy` | same-origin paths for a source's own API: `{ '/api/': 'http://127.0.0.1:3245' }` |
 | `importMap` | bare imports a repo-local source module needs: `{ name: '/repo/path/to/module.js' }` |
+| `history` | `true` reads the repo's git history for the History layer, a node's commits and Replay. [History](#history) |
+| `words` | `{ glossary }`: where the project's glossary is (`GLOSSARY.md` unless set), whose words nodes carry. [Words](#words) |
 | `dataDir` | cornfield's own state: `cornfield.db`, its SQLite file (private to its owner: it holds sessions). Default: `~/.cornfield/<repo folder>`, never inside the checkout |
 
 Env vars win over the file: `CORNFIELD_PORT` (or `PORT`), `CORNFIELD_HOST`, `CORNFIELD_PUBLIC_URL`, `CORNFIELD_DATA`, `CORNFIELD_CONFIG`. Sign-in is env only, never the file: `CORNFIELD_GITHUB_CLIENT_ID` and `CORNFIELD_GITHUB_CLIENT_SECRET` (or the `FORGEJO` pair) and `CORNFIELD_SESSION_SECRET` ([sign-in](sign-in.md)). `CORNFIELD_HOOK_SECRET` signs the [hooks](#hooks) and, like the sign-in secrets, is never in the file. `CORNFIELD_HA_URL` and `CORNFIELD_HA_TOKEN` are read only by the server, for the `home-assistant` house source; with both set and no `sources.house`, the house comes from Home Assistant ([house.md](house.md#home-assistant-directly)).
@@ -330,6 +333,32 @@ history: true,   // or false, the default
 - **Replay.** A **Replay** button on the History row of the Layers menu (there only with `history: true`) turns the History layer on and opens a timeline along the bottom of the Map view: one mark per commit, its height how many nodes it touched, its colour its kind (`feat`, `fix`, `docs`, other). Play or pause, step a commit back or forward, three speeds, drag the playhead, or **Now** to return to the map as it is. At a commit the map holds only the nodes born by then and the lines between them; the layout never moves. A node being born buds out of its parent, and what the commit changed pulses once; under reduced motion nodes simply appear and a changed node wears a still ring. The playhead is a slider the keyboard has whole, and each step says what was born and what changed. **Replay here** on a commit in a node's History opens the timeline at that commit. A picked spec's commits are dotted on the timeline. Nodes that were removed are not drawn as ghosts yet: the history ties commits to the map as it is now.
 - **Its look.** No new styling hook: the History section is a `section`, each commit a `row`, each link of a trail a `text-link`, and "Show all" a `more` ([theming](theming.md)). A trail's parts carry `data-trail` (`spec`, `issue`, `pull`, `commit`, or `gap` for what a commit does not name), and a spec's chip `data-history-spec`. The halos' colours are three tokens, `--corn-history-week`, `--corn-history-month` and `--corn-history-old`.
 - **Where it runs.** git must be installed where cornfield runs, and the repo must be a checkout with its history (a shallow clone has only the commits it fetched). Otherwise the route answers 503 with the reason.
+
+## Words
+
+The project's own words and what they mean ([spec 0013](specs/0013-words.md)). cornfield reads them from the glossary the [grill-with-docs](https://github.com/mattpocock/skills/blob/main/skills/engineering/grill-with-docs/SKILL.md) interview keeps, in its format, and nodes carry them, so the nodes about one idea (`invoices`, `invoice_lines`, `/api/v1/invoices/:id`) are tied by the word they share even where no line runs between them.
+
+```js
+words: { glossary: 'GLOSSARY.md' },   // the default
+```
+
+- **The glossary.** `GLOSSARY.md` at the root, or the file `words.glossary` names (a Markdown path inside the repo). Its `#` title is the area the words are about; each word is in bold with a colon, its meaning (one or two sentences) on the lines under it, and the words not to use in its place on an `_Avoid_:` line. A heading other than `## Language` is a section the words under it sit in. A word a meaning names in bold is a related word.
+
+  ```markdown
+  # Billing
+
+  ## Language
+
+  **Invoice**:
+  A request for payment for an **Order**, sent to its **Customer** after delivery.
+  _Avoid_: Bill, payment request
+  ```
+
+- **One per area.** A `GLOSSARY-MAP.md` beside it lists one glossary per area under `## Contexts` (`- [Billing](./src/billing/GLOSSARY.md): what it is about`), and cornfield reads each, at most 50. A link that leaves the repo (a `../` past the root, an absolute URL, a symlink out) is not read, and `validate` says so. A word is in one glossary only.
+- **A word's id** is its name in lower case, with a hyphen for each space: `Invoice` is `invoice`, `Order line` is `order-line`.
+- **Nodes carry words.** A node in `topology.json` may have `"words": ["invoice"]`. `validate` fails on a word the glossary does not hold, as on an unknown type. `sync` keeps the words written by hand on a node, as it keeps a hand-written description, and adds the ones a deriver gives.
+- **Suggestions, never applied.** `validate` lists, after a pass, each node whose name holds a word it does not carry (`invoices` could carry `invoice`; plurals and `CamelCase` are matched) and each node whose name uses a word to avoid (`bills` uses `Bill`). It never fails on them and never tags a node by itself: add the word to the node's `words` by hand, or settle the word in a [thread](threads.md).
+- **In the page.** `/cornfield/config.json` carries the glossary's words (`words`: each one's id, name, meaning, words to avoid, area, section, related words and file), or `null` when the repo has no glossary, in which case there is no Words layer and nothing changes.
 
 ## Layers
 
