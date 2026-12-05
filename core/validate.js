@@ -8,7 +8,8 @@
  *  - `validateRepo(...)`: everything, against the repo. The schema, the paths the map cites, drift from
  *    the code (every deriver run again, `planSync` must change nothing), what the derivers themselves
  *    report, the personas file, the cloud file against the map's cloud nodes, every proposal file, and
- *    each deriver's own `validate`, and the theme's contrast (core/contrast.js: WCAG AA on the `--corn-*` pairs, light and dark).
+ *    each deriver's own `validate`, and the theme's contrast (core/contrast.js: WCAG AA on the `--corn-*` pairs, light and dark), and
+ *    the nodes' words against the glossary (core/glossary.js, spec 0013), with its suggestions as notes.
  */
 
 import fs from 'node:fs';
@@ -24,10 +25,14 @@ import { deriveTopology } from './derive.js';
 import { missingPaths, planSync } from './sync.js';
 import { leavesRepo, outsideError, outsideProblem, reachable, repoPaths, repoReader } from './repo.js';
 import { checkThemeContrast } from './contrast.js';
+import { nodeWordProblems, readGlossary } from './glossary.js';
 import { layerTokenWarnings, mapTokenWarnings, nodeColorNotes, nodeColorWarnings, quoted } from './map-tokens.js';
 import { layersMapWarnings } from './layers.js';
 import { BRAND_IMAGE_KEYS, brandAssetFile } from './brand.js';
 import { MAX_THEME_BYTES, cssProblems, cssUrls, themeAssetFile, themeFileUrl, themeFiles, themeIconFileProblems, themeUrlTarget } from './theme.js';
+
+/** At most this many word suggestions are printed by `validate` */
+export const MAX_WORD_NOTES = 30;
 
 /** How a page is produced today, and whether it is baked to a file */
 export const RENDER_NOW = ['build', 'request', 'build+request', 'rom'];
@@ -298,6 +303,16 @@ export async function validateRepo({ config, derivers, topology = readTopology(c
   warnings.push(...nodeColorWarnings(topology)); // a node whose own colour the map cannot read draws in its type's fill
   notes.push(...nodeColorNotes(topology)); // a node colour only a browser can work out (oklch(), lab(), ...): said, not warned
   warnings.push(...layersMapWarnings(config.layers, topology)); // a project layer that matches nothing, or whose every node an earlier layer took
+  // The project's words (spec 0013): the glossary read, each node's words held to it, and suggestions that never fail the check
+  const glossary = readGlossary(repoReader(config.root), config.words?.glossary);
+  if (glossary) warnings.push(...glossary.problems);
+  const words = nodeWordProblems(topology, glossary);
+  errors.push(...words.errors);
+  if (words.notes.length) {
+    notes.push(`The glossary has ${words.notes.length === 1 ? '1 suggestion' : `${words.notes.length} suggestions`} for the map (cornfield never applies one: a word goes in a node's words by hand):`);
+    notes.push(...words.notes.slice(0, MAX_WORD_NOTES));
+    if (words.notes.length > MAX_WORD_NOTES) notes.push(`  … and ${words.notes.length - MAX_WORD_NOTES} more.`);
+  }
   errors.push(...validateCloudNodes(topology, config.root));
   errors.push(...validateProposalFiles(topology, path.join(config.root, config.proposals), config.root));
   const io = repoReader(config.root);

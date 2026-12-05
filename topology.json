@@ -3337,6 +3337,16 @@
       "r": 18,
       "color": "#38bdf8",
       "desc": "Spec 0017: Memory (what a project knows, from Cognee, beside the map of what it is) (docs/specs/0017-memory.md)."
+    },
+    {
+      "id": "core-core-glossary",
+      "label": "glossary.js",
+      "type": "core",
+      "file": "core/glossary.js",
+      "summary": "The project's own words (spec 0013 D1, D2): read from the glossary grill-with-docs keeps (its domain-modeling half), in its format.",
+      "r": 20,
+      "color": "#14b8a6",
+      "desc": "The project's own words (spec 0013 D1, D2): read from the glossary grill-with-docs keeps (its domain-modeling half), in its format. (core/glossary.js)"
     }
   ],
   "edges": [
@@ -11588,7 +11598,45 @@
       "from": "page-doc-docs-specs-0017-memory",
       "to": "page-doc-docs-config",
       "dashed": true
+    },
+    {
+      "from": "pkg-core",
+      "to": "core-core-glossary"
+    },
+    {
+      "from": "core-core-glossary",
+      "to": "core-core-text",
+      "dashed": true,
+      "label": "imports"
+    },
+    {
+      "from": "core-core-validate",
+      "to": "core-core-glossary",
+      "dashed": true,
+      "label": "imports"
+    },
+    {
+      "from": "core-server-server",
+      "to": "core-core-glossary",
+      "dashed": true,
+      "label": "imports"
+    },
+    {
+      "from": "core-server-server",
+      "to": "core-core-repo",
+      "dashed": true,
+      "label": "imports"
+    },
+    {
+      "from": "page-doc-docs-config",
+      "to": "page-doc-docs-specs-0013-words",
+      "dashed": true
+    },
+    {
+      "from": "page-doc-docs-derivers",
+      "to": "page-doc-docs-config",
+      "dashed": true
     }
   ],
-  "updatedAt": "2026-12-03T14:39:11.245Z"
+  "updatedAt": "2026-12-05T22:23:56.676Z"
 }

@@ -173,6 +173,12 @@ export function planSync(topology, derived) {
       }
     }
     if (next.type !== d.type) { changes.push(`${n.id}: type ${next.type} → ${d.type}`); next.type = d.type; }
+    // A node's words (spec 0013 D2): the hand-written ones are kept, and a deriver's are added to them
+    if (Array.isArray(d.words)) {
+      const have = Array.isArray(next.words) ? next.words : [];
+      const add = d.words.filter((w) => typeof w === 'string' && !have.includes(w));
+      if (add.length) { changes.push(`${n.id}: words + ${add.join(', ')}`); next.words = [...have, ...add]; }
+    }
     const theme = NODE_THEMES[next.type];
     if (theme && (next.color !== theme.color || next.r === undefined)) { next.color = theme.color; next.r = next.r ?? theme.r; }
     nodes.push(next);
