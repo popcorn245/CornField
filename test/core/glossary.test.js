@@ -123,6 +123,11 @@ describe('readGlossary', () => {
     expect(JSON.stringify(g)).not.toContain('Never read');
   });
 
+  it('takes a plural in bold for its word', () => {
+    write('GLOSSARY.md', '# A\n\n**Goal**:\nMade of **Quests** and **Pull requests**, and **Goals** of its own.\n\n**Quest**:\nA line of work.\n\n**Pull request**:\nA change.\n');
+    expect(readGlossary(repoReader(repo)).words[0].related).toEqual(['quest', 'pull-request']);
+  });
+
   it('reads the glossary where the config says', () => {
     write('docs/GLOSSARY.md', BILLING);
     expect(readGlossary(repoReader(repo), 'docs/GLOSSARY.md').files).toEqual(['docs/GLOSSARY.md']);

@@ -165,9 +165,16 @@ export function readGlossary(io, glossary = GLOSSARY_FILE) {
       words.push(w);
     }
   }
-  // The words a meaning names in bold, kept only when the glossary holds them: those are the related words
+  // The words a meaning names in bold, kept only when the glossary holds them: those are the related words.
+  // A plural names its word too (`**Quests**` is `quest`, `**Pull requests**` is `pull-request`)
   const ids = new Set(words.map((w) => w.id));
-  const out = words.map(({ named, ...w }) => ({ ...w, related: named.filter((id) => ids.has(id)) }));
+  const known = (id) => {
+    if (ids.has(id)) return id;
+    const parts = id.split('-');
+    const one = [...parts.slice(0, -1), single(parts.at(-1))].join('-');
+    return ids.has(one) ? one : null;
+  };
+  const out = words.map(({ named, ...w }) => ({ ...w, related: [...new Set(named.map(known).filter((id) => id && id !== w.id))] }));
   return { words: out, files, problems };
 }
 
