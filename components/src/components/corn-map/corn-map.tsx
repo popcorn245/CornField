@@ -39,7 +39,7 @@ export interface CornErrorDetail {
  */
 @Component({
   tag: 'corn-map',
-  styleUrls: ['../../../../explorer/pieces/map-stage.css', '../../../../explorer/pieces/status.css', 'corn-map.css'],
+  styleUrls: ['../../../../explorer/pieces/map-stage.css', '../../../../explorer/pieces/status.css', '../../../../explorer/css/words.css', 'corn-map.css'],
   encapsulation: { type: 'shadow' },
 })
 export class CornMap {
@@ -50,6 +50,9 @@ export class CornMap {
 
   /** The id of the selected node. Set it to select; it follows the map's selection (a click, a key) and is reflected as an attribute. */
   @Prop({ reflect: true, mutable: true }) node?: string | null;
+
+  /** The words to pick (spec 0013): word ids from the project's glossary, as a list or `invoice,payment`. Their nodes stay lit and are tied to each word; a word the glossary does not hold is ignored. Null or empty picks none. */
+  @Prop() words?: string | string[] | null;
 
   /** `map` (the whole map) or `dataflow` (the data-flow preset: browser, servers, API, tables, services, outside systems) */
   @Prop() view: 'map' | 'dataflow' = 'map';
@@ -115,7 +118,7 @@ export class CornMap {
     this.changes = {};
     this.scope = joinScope(this.el, () => this.remount());
     this.piece = mount(this.el.shadowRoot, this.scope.inst, {
-      topology: this.topology, view: this.view, node: this.node, theme: this.theme, renderer: this.renderer, tokens: defaultTokens,
+      topology: this.topology, view: this.view, node: this.node, words: this.words, theme: this.theme, renderer: this.renderer, tokens: defaultTokens,
       src: this.src, useTheme: this.useTheme, version: __CORNFIELD_VERSION__, pageUrl: () => (typeof location === 'undefined' ? '' : location.href),
       onAuth: (detail: CornAuthDetail) => this.cornAuth.emit(detail),
       onError: (detail: CornErrorDetail) => this.cornError.emit(detail),
@@ -140,6 +143,7 @@ export class CornMap {
   @Watch('topology')
   @Watch('view')
   @Watch('node')
+  @Watch('words')
   @Watch('theme')
   @Watch('renderer')
   changed(value: unknown, _old: unknown, name: string) {

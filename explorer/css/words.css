@@ -1,0 +1,48 @@
+/* The Words layer (spec 0013 D3, explorer/words.js) and the dictionary (D4, explorer/pieces/dictionary.js). The layer is a DOM layer over the map, so
+   one drawing serves both renderers: a node's chips under its name, a picked word's pill and its dashed ties. Shared by cornfield's page and <corn-map>. */
+.hx-words { position: absolute; inset: 0; z-index: 1; overflow: hidden; pointer-events: none; }
+.hx-words[hidden] { display: none; }
+.hx-word-chips { position: absolute; transform: translateX(-50%); display: flex; gap: calc(var(--corn-space-1) / 2); white-space: nowrap; }
+.hx-word-chip { display: inline-block; padding: 0 var(--corn-space-1); border-radius: var(--corn-radius-pill); border: var(--corn-border) solid var(--corn-word); background: color-mix(in srgb, var(--corn-ground) 82%, transparent); color: var(--corn-word); font-size: var(--corn-text-xs); line-height: 1.5; }
+.hx-words .hx-word-chip { pointer-events: auto; cursor: pointer; }
+.hx-word-chip--avoid { border-color: var(--corn-word-avoid); color: var(--corn-word-avoid); border-style: dashed; }
+button.hx-word-chip--btn { font: inherit; font-size: var(--corn-text-xs); cursor: pointer; }
+button.hx-word-chip--btn:hover, button.hx-word-chip--btn:focus-visible { background: color-mix(in srgb, var(--corn-word) 18%, var(--corn-ground)); }
+.hx-word-ties { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.hx-word-tie { stroke: var(--corn-word); stroke-width: 1.5; stroke-dasharray: 5 4; opacity: 0.85; }
+.hx-word-tie--avoid { stroke: var(--corn-word-avoid); }
+.hx-word-pill { position: absolute; transform: translate(-50%, -50%); padding: calc(var(--corn-space-1) / 2) var(--corn-space-3); border-radius: var(--corn-radius-pill); border: var(--corn-border-strong) solid var(--corn-word); background: color-mix(in srgb, var(--corn-ground) 88%, transparent); color: var(--corn-word); font-size: var(--corn-text-sm); font-weight: 700; white-space: nowrap; pointer-events: auto; cursor: pointer; }
+
+/* The bar on the map while words are picked: at the foot of the map, so the hint and a picked spec's bar keep the top */
+.hx-words-bar { position: absolute; bottom: var(--corn-space-3); left: 50%; transform: translateX(-50%); z-index: 3; display: flex; align-items: center; gap: var(--corn-space-3); max-width: calc(100% - var(--corn-space-6)); padding: var(--corn-space-1) var(--corn-space-3); border-radius: var(--corn-radius-pill); font-size: var(--corn-text-sm); color: var(--corn-text); }
+.hx-words-bar-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* The node panel's Words section */
+.hx-word-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--corn-space-2); }
+.hx-word-row p { margin: 0 0 var(--corn-space-1); }
+.hx-word-meaning { color: var(--corn-text-2); }
+.hx-word-warn { color: var(--corn-word-avoid); font-weight: 700; }
+
+/* The dictionary: over the left of the map, where the Work list sits in the Work view */
+.hx-dict { position: absolute; top: var(--corn-space-3); bottom: var(--corn-space-3); left: var(--corn-space-3); z-index: 4; width: min(24rem, calc(100% - var(--corn-space-6))); display: flex; flex-direction: column; gap: var(--corn-space-2); padding: var(--corn-space-3); border-radius: var(--corn-radius-lg); overflow: hidden; color: var(--corn-text); }
+.hx-dict[hidden] { display: none; }
+.hx-dict-head { display: flex; align-items: center; justify-content: space-between; }
+.hx-dict-title { margin: 0; font-size: var(--corn-text-lg); }
+.hx-dict-shelf-name { margin: 0; font-size: var(--corn-text-sm); font-weight: 700; color: var(--corn-text-2); }
+.hx-dict-find input { width: 100%; box-sizing: border-box; padding: var(--corn-space-1) var(--corn-space-2); border-radius: var(--corn-radius-pill); border: var(--corn-border) solid var(--corn-line); background: transparent; color: inherit; font: inherit; }
+.hx-dict-notice { padding: var(--corn-space-2); border-radius: var(--corn-radius); border: var(--corn-border) dashed var(--corn-word-avoid); font-size: var(--corn-text-sm); }
+.hx-dict-notice p, .hx-dict-notice ul { margin: 0; padding: 0; list-style: none; }
+.hx-dict-notice p { color: var(--corn-word-avoid); font-weight: 700; }
+.hx-dict-shelf { overflow: auto; flex: 1; min-height: 0; }
+.hx-dict-area { margin: var(--corn-space-3) 0 var(--corn-space-1); font-size: var(--corn-text-xs); letter-spacing: 0.08em; text-transform: uppercase; color: var(--corn-text-3); }
+.hx-dict-words, .hx-dict-nodes { list-style: none; margin: 0; padding: 0; }
+.hx-dict-entry { padding: var(--corn-space-2) 0; border-bottom: var(--corn-border) solid var(--corn-line-soft); }
+.hx-dict-entry.is-picked { padding-left: var(--corn-space-2); border-left: var(--corn-border-strong) solid var(--corn-word); }
+.hx-dict-word { display: flex; width: 100%; align-items: baseline; justify-content: space-between; gap: var(--corn-space-2); padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.hx-dict-name { font-weight: 700; color: var(--corn-word); }
+.hx-dict-count { font-size: var(--corn-text-xs); color: var(--corn-text-3); }
+.hx-dict-meaning { margin: var(--corn-space-1) 0 0; font-size: var(--corn-text-sm); color: var(--corn-text-2); }
+.hx-dict-part h4 { margin: var(--corn-space-2) 0 var(--corn-space-1); font-size: var(--corn-text-xs); letter-spacing: 0.08em; text-transform: uppercase; color: var(--corn-text-3); }
+.hx-dict-part p { margin: 0; }
+.hx-word-avoid { color: var(--corn-word-avoid); }
+@container corn-box (max-width: 767px) { .hx-dict { top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 70%; border-radius: var(--corn-radius-lg) var(--corn-radius-lg) 0 0; } }

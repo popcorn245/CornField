@@ -207,6 +207,9 @@
   --corn-history-week: #f472b6;
   --corn-history-month: #a78bfa;
   --corn-history-old: #94a3b8;
+  /* The Words layer (spec 0013 D3): a node's word chips, a picked word's pill and its ties; a word to avoid in the warning colour */
+  --corn-word: #5eead4;
+  --corn-word-avoid: var(--corn-warn);
   /* Node fill by group */
   --corn-map-group-app: auto;
   --corn-map-group-pkg: auto;
@@ -263,6 +266,7 @@
     --corn-history-week: #be185d;
     --corn-history-month: #6d28d9;
     --corn-history-old: #64748b;
+    --corn-word: #0f766e;
     --corn-changed: #8f6703;
     --corn-removed: #e20b0b;
     --corn-edit: #6839f6;
@@ -315,6 +319,7 @@
   --corn-history-week: #be185d;
   --corn-history-month: #6d28d9;
   --corn-history-old: #64748b;
+  --corn-word: #0f766e;
   --corn-changed: #8f6703;
   --corn-removed: #e20b0b;
   --corn-edit: #6839f6;
