@@ -1,14 +1,17 @@
 /**
  * @module explorer/words-shelf-model
  *
- * What the dictionary draws of the project's words (spec 0013 D4), as markup. Pure, and everything the glossary or the map holds goes in escaped.
+ * What the dictionary draws (spec 0013 D4, D6): the project's words and the AI coding shelf, as markup. Pure, and everything the glossary or the map holds goes in escaped.
  *
  *   avoidNotice(index, glossary)      the dictionary's head: `1 node uses a word to avoid.` and a line per node
  *   shelfHtml(glossary, index, ctx)   the dictionary's This project shelf: the words by area and section
+ *   aiShelfHtml({ query })            the dictionary's AI coding shelf (D6): cornfield's own words by section, each with where you meet it
+ *   shelvesHtml(glossary, shelf)      the dictionary's shelf tabs: This project · N (with a glossary) and AI coding · 10
  */
 
 import { escapeHtml as esc } from '../core/text.js';
 import { findWords, plural } from './words-model.js';
+import { AI_SECTIONS, AI_WORDS, findAiWords } from '../core/ai-words.js';
 
 /** The dictionary lists at most this many nodes under a word before "and N more" */
 export const TAGGED_CAP = 12;
@@ -60,4 +63,28 @@ export function shelfHtml(glossary, index, { query = '', picked = [], labelOf = 
     return `<li class="hx-dict-entry is-picked" data-word="${esc(w.id)}">${head}${meaning}${avoid}${tagged}${warn}${related}</li>`;
   };
   return [...groups].map(([title, words]) => `<section class="hx-dict-group" data-corn="section">${title ? `<h3 class="hx-dict-area">${esc(title)}</h3>` : ''}<ul class="hx-dict-words">${words.map(wordHtml).join('')}</ul></section>`).join('');
+}
+
+/**
+ * The dictionary's shelf tabs (spec 0013 D4, D6): This project (only with a glossary) and AI coding, the one showing pressed.
+ * @param {ReturnType<typeof import('../core/words.js').clientGlossary>} glossary
+ * @param {'project' | 'ai'} shelf
+ */
+export function shelvesHtml(glossary, shelf) {
+  const tab = (key, label) => `<button type="button" class="hx-dict-shelf-tab" data-corn="tab" data-dict-shelf="${key}" aria-pressed="${shelf === key}">${esc(label)}</button>`;
+  return (glossary ? tab('project', `This project · ${glossary.list.length}`) : '') + tab('ai', `AI coding · ${AI_WORDS.length}`);
+}
+
+/**
+ * The dictionary's AI coding shelf (spec 0013 D6): the words found, by section in the shelf's order (a query lists them flat), each with its meaning
+ * and where you meet it in cornfield. These words explain; nothing here picks or tags a node.
+ * @param {{ query?: string }} [ctx]
+ */
+export function aiShelfHtml({ query = '' } = {}) {
+  const found = findAiWords(query);
+  const lead = '<p class="hx-faint hx-dict-lead">These words explain cornfield; they never tag nodes.</p>';
+  if (!found.length) return `${lead}<p class="hx-faint" data-corn="empty">No word matches “${esc(query)}”.</p>`;
+  const entry = (w) => `<li class="hx-dict-entry" data-ai-word="${esc(w.id)}" data-corn="row"><p class="hx-dict-name">${esc(w.name)}</p><p class="hx-dict-meaning">${esc(w.meaning)}</p><p class="hx-dict-where"><span class="hx-dict-where-k">Where you meet it</span> ${esc(w.where)}</p></li>`;
+  const groups = query ? [['', found]] : AI_SECTIONS.map((sec) => [sec, found.filter((w) => w.section === sec)]).filter(([, l]) => l.length);
+  return lead + groups.map(([title, words]) => `<section class="hx-dict-group" data-corn="section">${title ? `<h3 class="hx-dict-area">${esc(title)}</h3>` : ''}<ul class="hx-dict-words">${words.map(entry).join('')}</ul></section>`).join('');
 }

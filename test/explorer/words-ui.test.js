@@ -205,3 +205,34 @@ describe('the dictionary', () => {
     expect(q('[data-corn="dictionary"]').hidden).toBe(true);
   });
 });
+
+describe('the AI coding shelf', () => {
+  it('is the dictionary\'s second shelf: its words with where you meet them, and they pick nothing', async () => {
+    mount();
+    inst().emit('words:dictionary', true);
+    await settle();
+    const sheet = q('[data-corn="dictionary"]');
+    expect(qa('[data-dict-shelf]').map((b) => [b.textContent, b.getAttribute('aria-pressed')])).toEqual([['This project · 2', 'true'], ['AI coding · 10', 'false']]);
+    click(q('[data-dict-shelf="ai"]'));
+    expect(q('[data-dict-shelf="ai"]').getAttribute('aria-pressed')).toBe('true');
+    expect(sheet.textContent).toContain('These words explain cornfield; they never tag nodes.');
+    expect(qa('.hx-dict-area').map((h) => h.textContent)).toEqual(['The model', 'In cornfield', 'Ways of working']);
+    expect(q('[data-ai-word="run"]').textContent).toContain('Where you meet it');
+    expect(sheet.querySelector('[data-corn="notice"]')).toBe(null); // the words to avoid are the project's
+    expect(sheet.querySelector('[data-word-pick]')).toBe(null);
+    const field = q('[data-corn="dictionary-find"]');
+    field.value = 'forge';
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(qa('.hx-dict-entry').map((e) => e.dataset.aiWord)).toEqual(['thread']);
+  });
+
+  it('is the dictionary\'s one shelf without a glossary, opened from the menu at the top right', async () => {
+    mount({ words: null });
+    document.body.insertAdjacentHTML('beforeend', '<button type="button" id="dictionary-btn" data-action="open-dictionary">Dictionary</button>');
+    click($('dictionary-btn'));
+    await settle();
+    expect(q('[data-corn="dictionary"]').hidden).toBe(false);
+    expect(qa('[data-dict-shelf]').map((b) => b.dataset.dictShelf)).toEqual(['ai']);
+    expect(qa('.hx-dict-entry')).toHaveLength(10);
+  });
+});

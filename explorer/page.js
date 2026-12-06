@@ -60,6 +60,7 @@ import { loadSources, applyBranding } from './plugins.js';
 import { applyConfig, fetchConfig } from './engine/source.js';
 import { initTheme, setThemeChoice } from './theme.js';
 import { initAccountMenu } from './account-menu.js';
+import { initTerms } from './terms.js';
 import { watchHeaderFit } from './header-fit.js';
 import { watchHint } from './hint.js';
 import { initHistory } from './history.js';
@@ -192,6 +193,7 @@ export function startPage() {
   keepAddress(inst); // ?proposal= follows the open proposal (page-address.js)
   initKeyboard(); // the map by keyboard (the panel's, the Layers menu's and the search's keys are their pieces') (engine/keyboard.js)
   initAccountMenu(); // the one menu at the right of the header (account-menu.js)
+  initTerms(inst); // the dotted words, Work, Thread, Run, …: their meaning on hover and focus (terms.js, spec 0013 D6)
   initSheets();
 
   map.resize();

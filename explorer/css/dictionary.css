@@ -1,6 +1,7 @@
 /*
- * dictionary.css: the dictionary (spec 0013 D4, explorer/pieces/dictionary.js), the page's: over the left of the map, where the Work list sits in the
- * Work view, and a bottom sheet on a phone. Its chips are node-panel.css's.
+ * dictionary.css: the dictionary (spec 0013 D4, D6, explorer/pieces/dictionary.js), the page's: over the left of the map, where the Work list sits in
+ * the Work view, and a bottom sheet on a phone, with its two shelves; and the dotted words and their tooltip (explorer/terms.js). Its chips are
+ * node-panel.css's.
  * No rule here asks what the document says (`:root`, `html`, `body`, `[data-theme]`), sizes from the window (`vw`, `vh`) or is `position: fixed` unless it says why;
  * a width rule is a container query on `corn-box` (page.css), a height rule on `corn-page`. base.css loads first.
  */
@@ -8,7 +9,13 @@
 .hx-dict[hidden] { display: none; }
 .hx-dict-head { display: flex; align-items: center; justify-content: space-between; }
 .hx-dict-title { margin: 0; font-size: var(--corn-text-lg); }
-.hx-dict-shelf-name { margin: 0; font-size: var(--corn-text-sm); font-weight: 700; color: var(--corn-text-2); }
+.hx-dict-shelves { display: flex; gap: var(--corn-space-1); flex-wrap: wrap; }
+.hx-dict-shelf-tab { padding: var(--corn-space-1) var(--corn-space-3); border-radius: var(--corn-radius-pill); border: var(--corn-border) solid var(--corn-line); background: none; color: var(--corn-text-2); font: inherit; font-size: var(--corn-text-sm); font-weight: 700; cursor: pointer; }
+.hx-dict-shelf-tab[aria-pressed="true"] { border-color: var(--corn-word); color: var(--corn-word); background: var(--corn-surface-1); }
+.hx-dict-lead { margin: 0; font-size: var(--corn-text-sm); }
+.hx-dict-entry .hx-dict-name { margin: 0; }
+.hx-dict-where { margin: var(--corn-space-1) 0 0; font-size: var(--corn-text-sm); color: var(--corn-text-2); }
+.hx-dict-where-k { display: block; font-size: var(--corn-text-xs); letter-spacing: 0.08em; text-transform: uppercase; color: var(--corn-text-3); }
 .hx-dict-find input { width: 100%; box-sizing: border-box; padding: var(--corn-space-1) var(--corn-space-2); border-radius: var(--corn-radius-pill); border: var(--corn-border) solid var(--corn-line); background: transparent; color: inherit; font: inherit; }
 .hx-dict-notice { padding: var(--corn-space-2); border-radius: var(--corn-radius); border: var(--corn-border) dashed var(--corn-word-avoid); font-size: var(--corn-text-sm); }
 .hx-dict-notice p, .hx-dict-notice ul { margin: 0; padding: 0; list-style: none; }
@@ -25,4 +32,11 @@
 .hx-dict-part h4 { margin: var(--corn-space-2) 0 var(--corn-space-1); font-size: var(--corn-text-xs); letter-spacing: 0.08em; text-transform: uppercase; color: var(--corn-text-3); }
 .hx-dict-part p { margin: 0; }
 .hx-word-avoid { color: var(--corn-word-avoid); }
+
+/* The dotted words (spec 0013 D6, explorer/terms.js): a word of the AI coding shelf where the page uses it, its meaning in a tooltip on hover and focus */
+[data-corn-term] { text-decoration: underline dotted; text-decoration-thickness: 1px; text-underline-offset: 0.2em; text-decoration-color: color-mix(in srgb, currentColor 60%, transparent); cursor: help; }
+.hx-term-tip { position: absolute; z-index: 60; max-width: 22rem; padding: var(--corn-space-2) var(--corn-space-3); border-radius: var(--corn-radius); font-size: var(--corn-text-sm); line-height: 1.4; color: var(--corn-text); }
+.hx-term-tip[hidden] { display: none; }
+.hx-term-tip-name { color: var(--corn-word); }
+.hx-term-tip-more { display: block; margin-top: var(--corn-space-1); color: var(--corn-text-2); }
 @container corn-box (max-width: 767px) { .hx-dict { top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 70%; border-radius: var(--corn-radius-lg) var(--corn-radius-lg) 0 0; } }
