@@ -69,7 +69,7 @@ describe('every piece has a file, and the page links each once', () => {
     // Rules that set one property at equal specificity on one element are in a few pairs of files, and the later file wins: sheets.css's dock rules
     // must come after node-panel.css and before work.css (below); base.css's control rules before every piece that restyles a control; page.css
     // last. The list is the one the split was compared with, element by element, against the one file (spec 0011 D8)
-    expect(linkedPieces()).toEqual(['base.css', 'header.css', 'layers.css', 'search.css', 'account.css', 'live.css', 'map.css', 'words.css', 'node-panel.css', 'proposal.css',
+    expect(linkedPieces()).toEqual(['base.css', 'header.css', 'layers.css', 'search.css', 'account.css', 'live.css', 'map.css', 'words.css', 'dictionary.css', 'node-panel.css', 'proposal.css',
       'changes.css', 'decision.css', 'whatif.css', 'dialogs.css', 'sheets.css', 'work.css', 'page.css']);
   });
 

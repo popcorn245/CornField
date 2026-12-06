@@ -107,7 +107,7 @@ describe('the type declarations (D11)', () => {
     for (const p of map.properties) expect(text).toContain(`'${p.name}'`);
     for (const e of map.events) expect(text).toContain(`'${e.name}'`);
     for (const m of map.methods) expect(text).toContain(`'${m.name}'`);
-    expect(map.properties.map((p: { name: string }) => p.name).sort()).toEqual(['node', 'renderer', 'src', 'theme', 'topology', 'useTheme', 'view']);
+    expect(map.properties.map((p: { name: string }) => p.name).sort()).toEqual(['node', 'renderer', 'src', 'theme', 'topology', 'useTheme', 'view', 'words']);
     expect(map.events.map((e: { name: string }) => e.name).sort()).toEqual(['cornAuth', 'cornError', 'cornReady', 'cornSelect']);
     expect(map.methods.map((m: { name: string }) => m.name).sort()).toEqual(['fit', 'focusNode', 'refresh']);
   });

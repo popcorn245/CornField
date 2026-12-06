@@ -86,6 +86,7 @@ export interface CornReviewErrorDetail {
     'corn-review.css',
     '../../../../explorer/css/base.css',
     '../../../../explorer/css/map.css',
+    '../../../../explorer/css/words.css',
     '../../../../explorer/css/node-panel.css',
     '../../../../explorer/css/proposal.css',
     '../../../../explorer/css/changes.css',

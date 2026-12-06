@@ -101,9 +101,10 @@
  *   threads:ensure  (none)  (emit) the node panel was filled: the Work list reads the threads list once; threads:changed: it was read, or the map changed, so the node panel draws "Threads" again
  *   history:section node -> HTML | undefined  (ask, answered by history.js when the config says `history: true`) the node panel's History section (spec 0014 D2); history:pick spec | null
  *                   (emit): light what a spec's commits reached; history:all (emit): list every commit; history:changed (emit): the panel draws History again
- *   words:section   node -> HTML | undefined  (ask, answered by words.js while the config has words) the node panel's Words section (spec 0013 D5); words:pick ids | id | null
- *                   (emit): pick words, the rest dims; words:changed (emit): the glossary or the pick changed; words:dictionary open? (emit): open or close the dictionary;
- *                   words:draft { node, word, used } -> { title, text } (ask): what Start a thread about this word fills the New idea form with
+ *   words:pick      ids | id | null  (emit, heard by words.js) pick words, the rest dims (spec 0013 D3); words:changed (emit): the glossary, the pick or whether the
+ *                   dictionary is open changed; words:dictionary open? (emit): open or close the dictionary; words:find query -> [{ id, name, count }] (ask): the words a search finds;
+ *                   words:section node -> HTML | undefined (ask): the node panel's Words section; words:draft { node, word, used } -> { title, text } (ask): what Start a
+ *                   thread about this word fills the New idea form with
  *   work:list       { open }  the Work list opened or closed (pieces/work-list.js)
  *   work:pick       { kind, key } -> true  (ask, answered by the Work view: explorer/work-view.js) select the node of that piece of work (`pull`, `issue`, `thread`, `run`, `deploy`, `proposal`, and its number, id or slug) on the map; no answer: the Work piece shows it in the node panel alone, as it shows work older than the graph's 14 days
  *   work:panel      node -> { replace, badge, title, html } | undefined  (ask, answered by the Work view) what the node panel shows for a piece of work or, in the Work view, a node of code; the html holds `forge-detail`, where the Work piece draws the actions

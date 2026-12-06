@@ -24,7 +24,7 @@ import { announce } from '../engine/keyboard.js';
 import { selectNode } from '../engine/selection.js';
 import { scopeOf, place, addParts } from '../engine/piece.js';
 import { wordsOf } from '../words.js';
-import { avoidNotice, shelfHtml } from '../words-model.js';
+import { avoidNotice, shelfHtml } from '../words-shelf-model.js';
 
 /** The markup of the piece: the sheet (its one place is `sheet`) */
 export const markup = () => ({

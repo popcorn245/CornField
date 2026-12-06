@@ -246,3 +246,13 @@ a.hx-trail-chip:hover { border-color: var(--corn-accent-hover); color: var(--cor
 @media (pointer: coarse) {
   .hx-actions-row > .hx-btn, .hx-actions-more-btn, .hx-sec-toggle { min-height: 44px; }
 }
+
+/* The node panel's Words section (spec 0013 D5): a word as a chip that picks it, the same chip as the map's (words.css), which a panel alone does not load */
+.hx-word-chip { display: inline-block; padding: 0 var(--corn-space-1); border-radius: var(--corn-radius-pill); border: var(--corn-border) solid var(--corn-word); background: color-mix(in srgb, var(--corn-ground) 82%, transparent); color: var(--corn-word); font-size: var(--corn-text-xs); line-height: 1.5; }
+.hx-word-chip--avoid { border-color: var(--corn-word-avoid); color: var(--corn-word-avoid); border-style: dashed; }
+button.hx-word-chip--btn { font: inherit; font-size: var(--corn-text-xs); cursor: pointer; }
+button.hx-word-chip--btn:hover, button.hx-word-chip--btn:focus-visible { background: color-mix(in srgb, var(--corn-word) 18%, var(--corn-ground)); }
+.hx-word-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--corn-space-2); }
+.hx-word-row p { margin: 0 0 var(--corn-space-1); }
+.hx-word-meaning { color: var(--corn-text-2); }
+.hx-word-warn { color: var(--corn-word-avoid); font-weight: 700; }

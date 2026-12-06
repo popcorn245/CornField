@@ -5,7 +5,7 @@
  * avoid is a chip in the warning colour; a picked word dims the rest, ties its nodes to a pill and puts a bar on the map; the panel says a node's words and
  * a word to avoid, and starts a thread about it; `?words=` asked before the glossary came is picked when it comes.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterEach } from 'vitest';
 // @ts-expect-error plain JS modules, no declarations
 import { state, pageInstance } from '../../explorer/state.js';
 import * as render from '../../explorer/render.js';
@@ -22,7 +22,7 @@ import { setLayer, setProjectLayers } from '../../explorer/layers.js';
 // @ts-expect-error plain JS modules, no declarations
 import { layerRows } from '../../explorer/engine/layers.js';
 // @ts-expect-error plain JS modules, no declarations
-import { initWords, setWords, wantWords, wordsOf } from '../../explorer/words.js';
+import { initWords, loadWordsLib, setWords, wantWords, wordsOf } from '../../explorer/words.js';
 // @ts-expect-error plain JS modules, no declarations
 import { ensurePagePieces } from '../../explorer/page-pieces.js';
 import { explorerPage } from '../helpers.js';
@@ -76,6 +76,7 @@ function mount({ words = WORDS, asked = null } = {}) {
   render.renderNow();
 }
 
+beforeAll(() => loadWordsLib()); // what a config with words loads first (words-lib.js), loaded once here so each test takes its words at once
 beforeEach(() => { localStorage.clear(); });
 afterEach(() => { stops.forEach((s) => s()); stops = []; setWords(inst(), null); closeDrawer(); document.body.innerHTML = ''; });
 

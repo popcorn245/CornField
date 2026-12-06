@@ -8,7 +8,9 @@
  *                           no marks, nothing picked
  *   wantWords(inst, value)  words a host or the address asks for (`?words=invoice,payment`, the components' `words` property): picked as soon as the glossary is
  *                           in, the ones it does not hold dropped
- *   wordsOf(inst)           `{ glossary, index, picked }` for the pieces that show words (the dictionary, the node panel, the search)
+ *   loadWordsLib()          loads words-lib.js, the glossary's reading and its models: a config with words does it first (a map without one never loads them)
+ *   wordsOf(inst)           `{ glossary, index, picked, open }` for the pieces that show words (the dictionary, the node panel: its Words section is
+ *                           words-panel-model.js's, so a map alone carries none of it)
  *
  * The Words layer: a row under Overlays, off to start and remembered like the others, with Dictionary on it. While it is on, each node's words are chips
  * under its name, and a word to avoid its name uses is a chip in the warning colour (`⚠ bill`). Picking words (from the dictionary, a chip, the node panel, a
@@ -21,16 +23,25 @@
  *   words:pick        ids | id | null (emit)   pick these words (one id picked again is let go), or none
  *   words:changed     (none) (emitted)         the glossary, the pick or whether the dictionary is open changed: the dictionary and the node panel draw their words again
  *   words:dictionary  open? (emit)             open the dictionary, or close it (the dictionary piece hears it; `open` true, false or toggled)
- *   words:section     node -> HTML | undefined the node panel's Words section
- *   words:find        query -> [{ id, name, count }] | undefined   the words a search finds, for its Words group (pieces/search.js)
+ *   words:section     node -> HTML | undefined the node panel's Words section (words-panel-model.js, in words-lib.js)
  *   words:draft       { node, word, used } -> { title, text }   what Start a thread about this word fills the New idea form with
+ *   words:find        query -> [{ id, name, count }] | undefined   the words a search finds, for its Words group (pieces/search.js)
  */
 
 import { announce } from './engine/keyboard.js';
 import { onLayersChange, redrawLayers, setLayer } from './engine/layers.js';
 import { layerOn } from './layer-model.js';
-import { clientGlossary, wordsParam } from '../core/words.js';
-import { WORDS_LAYER, chipsOf, findWords, pickLine, pickOf, threadDraft, wordIndex, wordsRowOf, wordsSectionHtml } from './words-model.js';
+/** The Words layer's key in the Layers menu and `state.activeLayers` (words-model.js `WORDS_LAYER`) */
+const WORDS_LAYER = 'words';
+
+/** words-lib.js once loaded: the glossary's reading and the models, which a map without a glossary never loads */
+let lib = null;
+let loading = null;
+/** Loads words-lib.js (once): the first config with words does, and a test that wants the words at once */
+export function loadWordsLib() {
+  if (!loading) loading = import('./words-lib.js').then((m) => { lib = m; return m; });
+  return loading;
+}
 
 /** The most nodes that wear chips at once: past this the dictionary still lists them all */
 export const MAX_CHIPPED = 160;
@@ -38,7 +49,7 @@ export const MAX_CHIPPED = 160;
 export const MAX_FOUND = 5;
 
 /** The instance's words: the glossary, its index for the map it was worked out for, what is picked and what a host asked for before the glossary came */
-const memOf = (inst) => inst.slot('words', () => ({ glossary: null, index: null, indexFor: null, picked: [], wanted: null, open: false, stops: [], layer: null, bar: null, placed: '' }));
+const memOf = (inst) => inst.slot('words', () => ({ raw: null, glossary: null, index: null, indexFor: null, picked: [], wanted: null, open: false, stops: [], layer: null, bar: null, placed: '' }));
 
 /** `{ glossary, index, picked }`: the glossary (null without one), the words and nodes worked out for the map now, the words picked */
 export function wordsOf(inst) {
@@ -50,7 +61,7 @@ export function wordsOf(inst) {
 function indexOf(inst) {
   const mem = memOf(inst);
   if (!mem.glossary) return null;
-  if (!mem.index || mem.indexFor !== inst.state.nodes) { mem.index = wordIndex(mem.glossary, inst.state.nodes); mem.indexFor = inst.state.nodes; }
+  if (!mem.index || mem.indexFor !== inst.state.nodes) { mem.index = lib.wordIndex(mem.glossary, inst.state.nodes); mem.indexFor = inst.state.nodes; }
   return mem.index;
 }
 
@@ -68,7 +79,10 @@ const chipsOn = (inst) => !inst.state.workRows && Object.hasOwn(inst.state.layer
 export function setWords(inst, raw) {
   const mem = memOf(inst);
   const { state } = inst;
-  mem.glossary = clientGlossary(raw);
+  mem.raw = raw;
+  // A glossary to read, and words-lib.js not loaded yet: read it when it is (a newer config by then wins), as if the config came a moment later
+  if (!lib && Array.isArray(raw) && raw.length) { loadWordsLib().then(() => { if (mem.raw === raw) setWords(inst, raw); }, () => {}); return; }
+  mem.glossary = lib ? lib.clientGlossary(raw) : null;
   mem.index = null;
   if (!mem.glossary) {
     stop(inst);
@@ -77,9 +91,9 @@ export function setWords(inst, raw) {
     redrawLayers(inst);
     return;
   }
-  state.wordsRow = () => wordsRowOf(mem.glossary, indexOf(inst), wordColor(inst), { open: mem.open });
+  state.wordsRow = () => lib.wordsRowOf(mem.glossary, indexOf(inst), wordColor(inst), { open: mem.open });
   wire(inst);
-  const want = mem.wanted !== null ? wordsParam(mem.wanted, mem.glossary) : mem.picked.filter((id) => mem.glossary.byId.has(id));
+  const want = mem.wanted !== null ? lib.wordsParam(mem.wanted, mem.glossary) : mem.picked.filter((id) => mem.glossary.byId.has(id));
   mem.wanted = null;
   setPick(inst, want, { say: false });
   redrawLayers(inst);
@@ -89,7 +103,7 @@ export function setWords(inst, raw) {
 export function wantWords(inst, value) {
   const mem = memOf(inst);
   if (!mem.glossary) { mem.wanted = value == null ? null : value; return; }
-  setPick(inst, wordsParam(value, mem.glossary));
+  setPick(inst, lib.wordsParam(value, mem.glossary));
 }
 
 /** Sets what is picked, lights it on the map, and says so */
@@ -99,9 +113,9 @@ function setPick(inst, ids, { say = true } = {}) {
   const index = indexOf(inst);
   mem.picked = index ? ids.filter((id) => index.byWord.has(id)) : [];
   const was = state.wordPick;
-  state.wordPick = index ? pickOf(mem.picked, index) : null;
+  state.wordPick = index ? lib.pickOf(mem.picked, index) : null;
   if (!was && !state.wordPick) { inst.emit('words:changed'); return; }
-  if (say) announce(inst, state.wordPick ? `${pickLine(state.wordPick, mem.glossary)}; the rest is dimmed` : 'Showing the whole map again');
+  if (say) announce(inst, state.wordPick ? `${lib.pickLine(state.wordPick, mem.glossary)}; the rest is dimmed` : 'Showing the whole map again');
   mem.placed = '';
   inst.touchScene();
   paintBar(inst);
@@ -115,7 +129,7 @@ export function pickWords(inst, value) {
   if (!mem.glossary) return;
   if (value == null || value === '') { setPick(inst, []); return; }
   if (typeof value === 'string' && !value.includes(',') && mem.picked.length === 1 && mem.picked[0] === value) { setPick(inst, []); return; }
-  setPick(inst, wordsParam(value, mem.glossary));
+  setPick(inst, lib.wordsParam(value, mem.glossary));
 }
 
 const stage = (inst) => (inst.state.canvas && inst.state.canvas.parentElement) || null;
@@ -140,7 +154,7 @@ function paintBar(inst) {
   }
   const text = inst.doc.createElement('span');
   text.className = 'hx-words-bar-text';
-  text.textContent = pickLine(pick, mem.glossary);
+  text.textContent = lib.pickLine(pick, mem.glossary);
   mem.bar.replaceChildren(text);
   mem.bar.insertAdjacentHTML('beforeend', '<button type="button" class="hx-textbtn" data-corn-kind="quiet" data-words-dictionary>Dictionary</button><button type="button" class="hx-btn hx-btn--quiet" data-corn-kind="icon" data-words-unpick aria-label="Show the whole map again" title="Show the whole map again">✕</button>');
 }
@@ -193,7 +207,7 @@ function sync(inst, scene, camera) {
     for (const node of scene.nodes) {
       if (n >= MAX_CHIPPED) break;
       if (!(node.alpha > 0.2)) continue;
-      const list = chipsOf(real.get(node.id) || node, mem.glossary, index);
+      const list = lib.chipsOf(real.get(node.id) || node, mem.glossary, index);
       if (!list.length) continue;
       const p = at(node);
       if (!inView(p) || p.r < 3) continue;
@@ -260,7 +274,7 @@ function wire(inst) {
     if (mem.indexFor === inst.state.nodes) return;
     mem.index = null;
     mem.placed = '';
-    if (mem.picked.length) inst.state.wordPick = pickOf(mem.picked, indexOf(inst));
+    if (mem.picked.length) inst.state.wordPick = lib.pickOf(mem.picked, indexOf(inst));
     paintBar(inst);
     inst.emit('words:changed');
   }));
@@ -285,16 +299,16 @@ export function initWords(inst) {
       const { glossary, index } = wordsOf(inst);
       if (!glossary || !node || typeof node.id !== 'string') return undefined;
       const threads = inst.ask('threads:index', node.id);
-      return wordsSectionHtml(node, glossary, index, { thread: !!(threads && threads.start) });
+      return lib.wordsSectionHtml(node, glossary, index, { thread: !!(threads && threads.start) });
+    }),
+    inst.on('words:draft', ({ node, word, used } = {}) => {
+      const w = mem.glossary && mem.glossary.byId.get(word);
+      return w && node ? lib.threadDraft(node, w, used) : undefined;
     }),
     inst.on('words:find', (query) => {
       const { glossary, index } = wordsOf(inst);
       if (!glossary || !String(query || '').trim()) return undefined;
-      return findWords(glossary, query).slice(0, MAX_FOUND).map((w) => ({ id: w.id, name: w.name, count: index.byWord.get(w.id).tagged.length }));
-    }),
-    inst.on('words:draft', ({ node, word, used } = {}) => {
-      const w = mem.glossary && mem.glossary.byId.get(word);
-      return w && node ? threadDraft(node, w, used) : undefined;
+      return lib.findWords(glossary, query).slice(0, MAX_FOUND).map((w) => ({ id: w.id, name: w.name, count: index.byWord.get(w.id).tagged.length }));
     }),
     inst.on('words:dictionary', (open) => { mem.open = open === undefined ? !mem.open : !!open; redrawLayers(inst); inst.emit('words:changed'); }),
   ];

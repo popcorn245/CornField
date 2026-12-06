@@ -7,7 +7,9 @@
  */
 import { describe, it, expect } from 'vitest';
 import { clientGlossary } from '../../core/words.js';
-import { WORDS_LAYER, avoidNotice, chipsOf, findWords, pickLine, pickOf, shelfHtml, threadDraft, wordIndex, wordsRowOf, wordsSectionHtml } from '../../explorer/words-model.js';
+import { WORDS_LAYER, chipsOf, findWords, pickLine, pickOf, wordIndex, wordsRowOf } from '../../explorer/words-model.js';
+import { avoidNotice, shelfHtml } from '../../explorer/words-shelf-model.js';
+import { threadDraft, wordsSectionHtml } from '../../explorer/words-panel-model.js';
 import { resultsHtml } from '../../explorer/pieces/search.js';
 
 const G = clientGlossary([
