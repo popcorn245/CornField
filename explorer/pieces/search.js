@@ -53,6 +53,8 @@ const FIELDS = [
 export const MATCH_ZOOM = 1;
 
 const FRAME_STOP = Symbol('frame all');
+/** The tab stop when only words were found */
+const WORD_STOP = Symbol('a word');
 
 /** The markup of the piece: the field with the button that opens the phone's bar (`field`), and the phone's bar (`bar`) */
 export const markup = ({ phone = true } = {}) => ({
@@ -100,17 +102,20 @@ function rowHtml(state, m, off, stop = false) {
  * @param {{ searchCurrent: string | null }} state
  * @param {ReturnType<typeof searchNodes>} result
  * @param {string} [listId] the listbox's id
+ * @param {{ id: string, name: string, count: number }[]} [words] the project's words the query finds (spec 0013 D4): a group of their own, first; choosing one picks it
  */
-export function resultsHtml(state, result, listId = 'search-listbox') {
+export function resultsHtml(state, result, listId = 'search-listbox', words = []) {
   if (!result.query) return '';
-  if (!result.total) return `<p class="hx-search-empty" data-corn="search-empty">${escHtml(noMatchLine(result.query))}</p>`;
+  if (!result.total && !words.length) return `<p class="hx-search-empty" data-corn="search-empty">${escHtml(noMatchLine(result.query))}</p>`;
   // A roving tab stop: one option (the chosen match when it is listed, else the first) is in the tab order, so Tab reaches the list that scrolls
   const listed = result.groups.flatMap((g) => g.rows);
-  const stop = listed.some((m) => m.node.id === state.searchCurrent) ? state.searchCurrent : result.onMap ? FRAME_STOP : listed[0].node.id;
+  const stop = listed.some((m) => m.node.id === state.searchCurrent) ? state.searchCurrent : result.onMap ? FRAME_STOP : listed.length ? listed[0].node.id : WORD_STOP;
+  const wordRows = words.map((w, i) => `<button type="button" role="option" aria-selected="false" class="hx-search-row" data-corn="search-result" data-search-word="${escHtml(w.id)}" tabindex="${stop === WORD_STOP && i === 0 ? 0 : -1}"><span class="hx-search-row-label">${escHtml(w.name)}</span><span class="hx-search-row-parent">word · ${w.count} ${w.count === 1 ? 'node' : 'nodes'}</span></button>`).join('');
+  const wordGroup = words.length ? `<div class="hx-search-group" role="group" aria-label="Words, ${words.length}" data-corn="search-group"><div class="hx-search-group-title" aria-hidden="true">Words <span class="hx-search-group-count">${words.length}</span></div>${wordRows}</div>` : '';
   const frame = result.onMap ? `<button type="button" role="option" aria-selected="false" class="hx-search-row hx-search-frame" data-corn="search-result" data-search-frame tabindex="${stop === FRAME_STOP ? 0 : -1}">Frame all ${result.onMap}</button>` : '';
   const groups = result.groups.map((g) => `<div class="hx-search-group" role="group" aria-label="${escHtml(g.name)}, ${g.count}" data-corn="search-group"><div class="hx-search-group-title" aria-hidden="true">${escHtml(g.name)} <span class="hx-search-group-count">${g.count}</span></div>${g.rows.map((m) => rowHtml(state, m, g.off, m.node.id === stop)).join('')}</div>`).join('');
   const more = result.more ? `<p class="hx-search-more">${escHtml(moreLine(result.more))}</p>` : '';
-  return `<div role="listbox" id="${escHtml(listId)}" aria-label="Search results">${frame}${groups}</div>${more}`;
+  return `<div role="listbox" id="${escHtml(listId)}" aria-label="Search results">${frame}${wordGroup}${groups}</div>${more}`;
 }
 
 const rowsOf = (list) => [...list.querySelectorAll('[data-corn="search-result"]')];
@@ -190,7 +195,7 @@ export function mount(root, inst, options = {}) {
       const held = list.contains(focused) ? focused : null;
       const heldId = held ? held.dataset.searchId || (held.hasAttribute('data-search-frame') ? '' : null) : null;
       const listId = `${field.results}-listbox`;
-      list.innerHTML = open ? resultsHtml(state, result, listId) : '';
+      list.innerHTML = open ? resultsHtml(state, result, listId, inst.ask('words:find', result.query) || []) : '';
       if (open) for (const x of list.querySelectorAll('[data-corn]:not([part])')) x.setAttribute('part', x.getAttribute('data-corn'));
       if (held && open && heldId !== null) {
         const again = rowsOf(list).find((r) => (heldId === '' ? r.hasAttribute('data-search-frame') : r.dataset.searchId === heldId));
@@ -199,7 +204,7 @@ export function mount(root, inst, options = {}) {
       list.hidden = !open;
       list.dataset.open = open ? 'true' : 'false';
       if (input) {
-        const options2 = open && result.total > 0; // the popup is the listbox: with no match there is none, only the words (and the live region says them)
+        const options2 = open && !!list.querySelector('[role="listbox"]'); // the popup is the listbox: with no match there is none, only the words (and the live region says them)
         input.setAttribute('aria-expanded', String(options2));
         input.setAttribute('aria-controls', options2 ? listId : field.results);
       }
@@ -355,6 +360,13 @@ export function mount(root, inst, options = {}) {
     const row = e.target.closest && e.target.closest('[data-corn="search-result"]');
     if (!row) return;
     if (row.hasAttribute('data-search-frame')) { frameAll(); return; }
+    if (row.dataset.searchWord) { // a word (spec 0013 D4): picked on the map, and the dictionary opens at it
+      const field = fields.find((f) => listOf(f) === e.currentTarget);
+      if (field) shutList(field);
+      inst.emit('words:pick', [row.dataset.searchWord]);
+      inst.emit('words:dictionary', true);
+      return;
+    }
     const result = currentResult();
     const match = result.matches.find((m) => m.node.id === row.dataset.searchId);
     if (!match) return;

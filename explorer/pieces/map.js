@@ -19,6 +19,7 @@
  *   topology   {nodes, edges}: the map to draw (the object topology.json holds). The page does not pass it: it fetches and fills the state itself (view.js)
  *   view       'map' | 'dataflow'
  *   node       the id of the selected node, or null/'' for none. A node the map has not got yet is selected when a topology brings it
+ *   words      the words to pick (spec 0013 D2): ids, as a list or `invoice,payment`; null or '' for none. Picked once the config's glossary is in; a word it does not hold is dropped
  *   theme      'light' | 'dark' | 'auto': the ground the map is drawn for. 'auto' (and nothing) follows the document's own `data-theme`, else prefers-color-scheme
  *   renderer   'auto' | 'canvas2d'
  *   base, fetch, strings   for a piece that makes its own instance
@@ -56,6 +57,7 @@ import { resolveTheme } from '../theme-model.js';
 import { escapeHtml } from '../../core/text.js';
 import { adoptDefaultTokens } from './adopt-tokens.js';
 import { scopeInfo } from './scope-link.js';
+import { initWords, wantWords } from '../words.js';
 
 /** The keys of a map on its own (engine/keyboard.js): what the canvas is described by */
 export const KEYS_HELP = 'Arrow keys pan, plus and minus zoom, 0 fits the map. N and P select the next and the previous node, Home and End the first and the last. F frames the selected node and what it lights. Escape clears the selection.';
@@ -383,6 +385,7 @@ function mountOn(root, inst, options, privateScope) {
       else if (!ownTopology && next.topology !== current.topology) { current.topology = next.topology; setTopology(next.topology); }
     }
     if ('view' in next) setView(next.view === 'dataflow' ? 'dataflow' : 'orbit');
+    if ('words' in next) wantWords(inst, next.words); // the words to pick (spec 0013 D2): the glossary's, as soon as it is in; the rest dropped
     if ('node' in next) {
       const id = next.node == null || next.node === '' ? null : String(next.node);
       if (id === null) {
@@ -405,8 +408,9 @@ function mountOn(root, inst, options, privateScope) {
     if (ownsInstance) inst.destroy();
   }
 
+  scope.own(initWords(inst)); // the project's words: the Words layer, picking words, the node panel's Words section (words.js, spec 0013)
   const first = {};
-  for (const key of ['topology', 'view', 'node']) if (options[key] !== undefined) first[key] = options[key];
+  for (const key of ['topology', 'view', 'node', 'words']) if (options[key] !== undefined) first[key] = options[key];
   update(first);
   takeSource();
   refresh();

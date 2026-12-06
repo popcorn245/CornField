@@ -412,6 +412,32 @@ export function mount(root, inst, options = {}) {
     if (key.startsWith('spec:')) { const el = [...box.querySelectorAll('[data-history-spec]')].find((x) => `spec:${x.dataset.historySpec}` === key); if (el) el.focus(); }
     else if (key === 'all') { const first = box.querySelector('.hx-history-commit a'); if (first) first.focus(); }
   }
+  /** Draws "Words" again in the open panel (spec 0013 D5: the glossary came, a word was picked, threads turned on); nothing else in the panel moves */
+  function repaintWords() {
+    const box = own('drawer-words');
+    const node = state.selectedNode;
+    if (!box || !node || gone) return;
+    const html = inst.ask('words:section', node) || '';
+    if (box.dataset.html === html) return; // the same words: left alone, with the focus in them
+    const active = inst.active();
+    const held = active && box.contains(active) ? (active.dataset.wordPick ? `pick:${active.dataset.wordPick}` : active.dataset.wordThread ? 'thread' : '') : '';
+    box.innerHTML = html;
+    box.dataset.html = html;
+    addParts(box);
+    applySections(inst, box, kindShown());
+    const again = held === 'thread' ? box.querySelector('[data-word-thread]') : held ? [...box.querySelectorAll('[data-word-pick]')].find((x) => `pick:${x.dataset.wordPick}` === held) : null;
+    if (again) again.focus();
+  }
+  /** A word in "Words" picks it on the map; Start a thread about this word opens the New idea form, filled in (spec 0013 D5) */
+  function onWordsClick(e) {
+    const pick = e.target.closest && e.target.closest('#drawer-words [data-word-pick]');
+    if (pick) { inst.emit('words:pick', pick.dataset.wordPick); return true; }
+    const start = e.target.closest && e.target.closest('[data-word-thread]');
+    if (!start || !state.selectedNode) return false;
+    const words = inst.ask('words:draft', { node: state.selectedNode, word: start.dataset.wordThread, used: start.dataset.wordUsed || '' });
+    if (words) inst.emit('thread:start', { node: state.selectedNode, title: words.title, text: words.text });
+    return true;
+  }
   /** A spec's chip in "History" picks it (or ends the pick); "Show all" lists every commit */
   function onHistoryClick(e) {
     const spec = e.target.closest && e.target.closest('[data-history-spec]');
@@ -468,7 +494,7 @@ export function mount(root, inst, options = {}) {
 
     const facts = `${node.file ? section('File', [code(node.file)]) : ''}${flowSummary(inst, node)}${sections.dataSummary(node)}`;
     const live = inst.ask('live:section', node) || '';
-    metaList.innerHTML = `${linesHtml(node)}${facts ? `<div class="hx-facts">${facts}</div>` : ''}
+    metaList.innerHTML = `<div id="drawer-words">${inst.ask('words:section', node) || ''}</div>${linesHtml(node)}${facts ? `<div class="hx-facts">${facts}</div>` : ''}
     <div id="drawer-live">${live}</div>
     ${nodeMockupsHtml(state, node.id)}
     <div id="drawer-threads">${sections.threadsSection(node)}</div>
@@ -662,11 +688,14 @@ export function mount(root, inst, options = {}) {
     const open = e.target.closest && e.target.closest('[data-thread-open]');
     if (open) { inst.emit('thread:open', { number: Number(open.dataset.threadOpen) }); return; }
     const start = e.target.closest && e.target.closest('[data-thread-start]');
-    if (start && state.selectedNode) inst.emit('thread:start', { node: state.selectedNode });
+    if (start && state.selectedNode) { inst.emit('thread:start', { node: state.selectedNode }); return; }
+    onWordsClick(e);
   });
   // The threads that mention nodes changed (the list was read, or the map changed): the section is drawn again
   scope.on('threads:changed', () => repaintThreads());
   scope.on('history:changed', () => repaintHistory());
+  scope.on('words:changed', () => repaintWords());
+  scope.on('threads:changed', () => repaintWords()); // Start a thread about this word shows once threads are known to be on
   scope.on('work:changed', () => repaintWork());
   // The dim layer behind the panel: on a phone a tap there folds the panel to its peek; elsewhere it closes it
   if (!inline) {

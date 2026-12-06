@@ -123,8 +123,9 @@ export function install(ctx) {
     (from && !from.closest('[inert]') ? from : $('idea-open')).focus();
   }
 
-  /** "Start a thread about this" (a node's panel): the New idea form, with the node's label as the title and its mention in the text */
-  function startThread(node) {
+  /** "Start a thread about this" (a node's panel): the New idea form, with the node's label as the title and its mention in the text. "Start a thread
+   * about this word" (spec 0013 D5) gives a title and a line too: `The word bill on bills`, and the word to use, under the mention */
+  function startThread(node, { title: asked = '', text: line = '' } = {}) {
     if (!node || ui.idea.busy || !ui.config || ui.config.threads === false) return;
     if (ui.kind !== 'threads') {
       ui.kind = 'threads';
@@ -142,10 +143,11 @@ export function install(ctx) {
     // Never lose a draft: a title already typed stays, and text already typed stays under the mention, which is added once (`.value` is
     // text, never markup, so the label and the id need no escaping here)
     const title = $('idea-title');
-    if (title.value.trim() === '') title.value = String(node.label || node.id).slice(0, 256);
+    if (title.value.trim() === '') title.value = String(asked || node.label || node.id).slice(0, 256);
     const text = $('idea-body');
     const mention = MENTIONABLE.test(node.id) ? `[[${node.id}]]` : '';
     if (mention && !text.value.includes(mention)) text.value = text.value.trim() === '' ? `${mention}\n\n` : `${mention}\n\n${text.value}`;
+    if (line && !text.value.includes(line)) text.value = `${text.value.trimEnd()}\n\n${line}\n`.replace(/^\n+/, '');
     paintIdea();
     $('idea-title').focus();
   }

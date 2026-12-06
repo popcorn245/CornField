@@ -48,6 +48,9 @@ export function createState() {
     historyAt: null, // the timeline's commit (spec 0014 D1), an index into the history; null is the newest
     replay: null, // Replay (history-replay.js, spec 0014 D1): { at, hidden: Set of the nodes not born yet, bud: Map of the nodes budding }
     historyRow: null, // the History layer's row in the Layers menu (history.js), while the config has history on
+    /** The words picked (words.js, spec 0013 D3): `{ words, nodes, avoid, ties }`, the nodes that carry them and those named with a word to avoid, lit while the rest dims; or null */
+    wordPick: null,
+    wordsRow: null, // the Words layer's row in the Layers menu (words.js), while the config has words
     /** The id of the search match the stepping is on (search.js), or null: the map draws its halo and places its label first of the matches */
     searchCurrent: null,
     /** The id of the node the pointer is on (input.js): a node with no label is named by a chip while it is */

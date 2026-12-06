@@ -27,21 +27,17 @@
 
 import path from 'node:path';
 import { quote } from './text.js';
+import { MAX_WORDS, holds, nameTokens, single, wordId } from './words.js';
+
+export { MAX_WORDS, nameTokens, wordId };
 
 /** The file a GLOSSARY-MAP.md sits beside: the default glossary's own name */
 export const GLOSSARY_FILE = 'GLOSSARY.md';
 export const GLOSSARY_MAP_FILE = 'GLOSSARY-MAP.md';
 /** At most this many glossary files are read through a map, so a map cannot make validate read without end */
 export const MAX_GLOSSARY_FILES = 50;
-/** At most this many words, over every file */
-export const MAX_WORDS = 2000;
 /** A word's meaning, cut to this many characters */
 const MAX_MEANING = 600;
-
-/** A word's id: its name in lower case, a hyphen for each run of spaces or hyphens, nothing but letters, digits and hyphens */
-export function wordId(name) {
-  return String(name).normalize('NFKC').toLowerCase().trim().replace(/[^\p{L}\p{N}\s-]+/gu, '').replace(/[\s-]+/g, '-').replace(/^-+|-+$/g, '');
-}
 
 const HEADING = /^(#{1,6})\s+(.+?)\s*#*\s*$/;
 /** `**Word**:`, `**Word:**`, or `**Word**: meaning on the same line` */
@@ -185,30 +181,6 @@ export function readGlossary(io, glossary = GLOSSARY_FILE) {
 export function clientWords(glossary) {
   if (!glossary) return null;
   return glossary.words.map((w) => ({ id: w.id, name: w.name, meaning: w.meaning, avoid: w.avoid, area: w.area, section: w.section, related: w.related, file: w.file }));
-}
-
-/**
- * The tokens of a node's name, for matching words against it: its label and id split at anything but letters and digits,
- * and at a lower-to-upper case change (`InvoiceLine` is invoice, line), in lower case.
- */
-export function nameTokens(text) {
-  return String(text || '')
-    .replace(/([\p{Ll}\p{N}])(\p{Lu})/gu, '$1 $2')
-    .toLowerCase()
-    .split(/[^\p{L}\p{N}]+/u)
-    .filter(Boolean);
-}
-
-/** A token's single form, so `invoices` meets `invoice` (only the plain English plural: -s, -es, -ies) */
-const single = (t) => (t.length > 4 && t.endsWith('ies') ? `${t.slice(0, -3)}y` : t.length > 3 && /(ss|sh|ch|x)es$/.test(t) ? t.slice(0, -2) : t.length > 3 && t.endsWith('s') && !t.endsWith('ss') ? t.slice(0, -1) : t);
-
-/** Whether the token run `want` (a word's name, as tokens) appears in `have`, each token compared in its single form */
-function holds(have, want) {
-  if (!want.length || want.length > have.length) return false;
-  const h = have.map(single);
-  const w = want.map(single);
-  for (let i = 0; i + w.length <= h.length; i++) if (w.every((t, j) => h[i + j] === t)) return true;
-  return false;
 }
 
 /**

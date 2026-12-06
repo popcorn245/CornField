@@ -367,6 +367,9 @@ There are 69 map tokens: 21 node kinds and 18 groups (a fill each), 11 edge kind
 | `--corn-history-week` | the halo of a node changed in the week before the timeline's commit (`#f472b6`; (light) `#be185d`) |
 | `--corn-history-month` | a node changed within 30 days of it (`#a78bfa`; (light) `#6d28d9`) |
 | `--corn-history-old` | a node last changed over a month before it (`#94a3b8`; (light) `#64748b`) |
+| **Words layer** (spec 0013) | |
+| `--corn-word` | a node's word chips under its name, a picked word's pill and its dashed ties (`#5eead4`; (light) `#0f766e`) |
+| `--corn-word-avoid` | a chip and a tie for a word to avoid a node's name uses (a mark over the map, so a stylesheet reads it; `--corn-warn` by default) |
 | **Node fill by kind** | |
 | `--corn-map-node-root` | the fill of a `root` node |
 | `--corn-map-node-app` | the fill of an `app` node |
@@ -531,6 +534,7 @@ The header was reworked in CF-41. `zoom` is gone with the zoom buttons (pinch, t
 | `diff-block` | the key / value rows of the node panel's "In this proposal" (`data-corn-state` as for the pill) |
 | `more` | the capped list's "and 15 more" button, and the action bar's ⋯ (More actions) that opens the rest of the actions (`data-corn-kind="quiet"`, `aria-expanded`) |
 | `work-panel` | the Work list: Specs, PRs, Issues, Threads, Runs and Deploys; a row selects its node |
+| `dictionary`, `dictionary-find`, `word-chip` | the dictionary (spec 0013 D4): the project's words, over the left of the map (a bottom sheet on a phone), opened from the Layers menu's Words row. Its Find a word field; its `notice` while a node uses a word to avoid; each area a `section`, each word a `row` (a button, `aria-pressed` while picked) with its meaning, and a picked word's words to avoid, the nodes tagged with it and the nodes that say a word to avoid (`text-link`s) and its related words. `word-chip` is a word as a button that picks it: a related word here, and a word in the node panel's Words section (`.hx-word-chip--avoid` for a word to avoid). The chips on the map are a picture (`aria-hidden`), styled by `.hx-word-chip` and the tokens `--corn-word` and `--corn-word-avoid` |
 | `waiting-badge` | the one number of what waits on you (specs to decide plus runs that need an answer), as a filled badge: on the view switch's Work button ("Work 3", spoken "Work, 3 waiting on you"; hidden at 0; the Work list's own button has none) and on the Specs and Runs tabs (their share; a tab with nothing waiting shows its plain total, a `count`). A tab's count span changes from `count` to `waiting-badge` and back. Takes `--corn-run-waiting` and `--corn-run-waiting-ink` |
 | `spec-group`, `review-state`, `specs-search` | on the Specs tab: a group of rows with its heading (`data-group` is `decide`, `agent`, `approved` or `drafts`: To decide, With the agent, Approved, Drafts; Drafts fold behind their heading past ten rows); a row's pill that says its review state in words (To decide, Changed since approved, Sent back, Approved, Draft PR, Local, Review state unknown; its `data-corn-state` is `waiting`, `sent-back`, `success`, `draft` or `failure`); the search field above the list |
 | `waiting-line` | in the proposal bar, under the buttons, when a run is waiting on the open proposal: "A run is waiting on you: Plan ready: approve to build, … · Answer" (`data-corn-state="waiting"`; the runner's words are cut to 90 characters; Answer is a `secondary` button that opens Work on Runs at that run with its reply field focused) |
@@ -644,6 +648,7 @@ The explorer's pieces are also web components, for putting in another app's page
 |---|---|---|---|
 | `corn-map` | `topology` | none | the object `topology.json` holds, `{ nodes, edges }`; never changed by the map |
 | `corn-map` | `node` | `node` (reflected) | the id of the selected node, or none; it follows a click or a key |
+| `corn-map` | `words` | `words` | the words to pick from the project's glossary (spec 0013): ids, a list or `invoice,payment`; their nodes stay lit, each tied to its word; a word the glossary does not hold is ignored |
 | `corn-map` | `view` | `view` | `map` or `dataflow` |
 | `corn-map` | `theme` | `theme` (reflected) | `light`, `dark` or `auto` |
 | `corn-map` | `renderer` | `renderer` | `auto` or `canvas2d` |
@@ -827,6 +832,8 @@ Only labels a brand would want to voice are keys (about eighty). Sentences of he
 | `copySpec` | Copy Spec |
 | `frame` | Frame them |
 | `throughChildren` | Include its children's lines |
+| `dictionary` | Dictionary |
+| `findWord` | Find a word |
 | `hintInspect` | Click a node to see what it is |
 | `hintInspectTouch` | Tap a node to see what it is |
 | `hintDrag` | Drag nodes to move • Double-click to inspect |
