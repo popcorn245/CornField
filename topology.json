@@ -1994,7 +1994,7 @@
       "label": "account-menu.js",
       "type": "core",
       "file": "explorer/account-menu.js",
-      "summary": "The one menu at the right of the header (`#account-btn` and `#account-menu`): who is signed in, Theme, Freeform layout, Review tokens, Proposals, the links, Sign out, and what powers it.",
+      "summary": "The one menu at the right of the header (`#account-btn` and `#account-menu`): who is signed in, Theme, Freeform layout, Review tokens, Dictionary (explorer/words.js opens it), Proposals, the links,…",
       "r": 20,
       "color": "#14b8a6",
       "desc": "The one menu at the right of the header (`#account-btn` and `#account-menu`): who is signed in, Theme, Freeform layout, Review tokens, Proposals, the links, Sign out, and what powers it. (explorer/account-menu.js)"
@@ -3413,10 +3413,30 @@
       "label": "words-shelf-model.js",
       "type": "core",
       "file": "explorer/words-shelf-model.js",
-      "summary": "What the dictionary draws of the project's words (spec 0013 D4), as markup.",
+      "summary": "What the dictionary draws (spec 0013 D4, D6): the project's words and the AI coding shelf, as markup.",
       "r": 20,
       "color": "#14b8a6",
       "desc": "What the dictionary draws of the project's words (spec 0013 D4), as markup. (explorer/words-shelf-model.js)"
+    },
+    {
+      "id": "core-core-ai-words",
+      "label": "ai-words.js",
+      "type": "core",
+      "file": "core/ai-words.js",
+      "summary": "The AI coding shelf (spec 0013 D6): words that explain cornfield and AI coding to a newcomer, each with its meaning and where you meet it in cornfield.",
+      "r": 20,
+      "color": "#14b8a6",
+      "desc": "The AI coding shelf (spec 0013 D6): words that explain cornfield and AI coding to a newcomer, each with its meaning and where you meet it in cornfield. (core/ai-words.js)"
+    },
+    {
+      "id": "core-explorer-terms",
+      "label": "terms.js",
+      "type": "core",
+      "file": "explorer/terms.js",
+      "summary": "The dotted words (spec 0013 D6): where the page uses a word of the AI coding shelf (core/ai-words.js), the word is marked `data-corn-term=\"<id>\"` and drawn with a dotted underline.",
+      "r": 20,
+      "color": "#14b8a6",
+      "desc": "The dotted words (spec 0013 D6): where the page uses a word of the AI coding shelf (core/ai-words.js), the word is marked `data-corn-term=\"<id>\"` and drawn with a dotted underline. (explorer/terms.js)"
     }
   ],
   "edges": [
@@ -11878,7 +11898,33 @@
       "to": "core-explorer-words-lib",
       "dashed": true,
       "label": "imports"
+    },
+    {
+      "from": "pkg-core",
+      "to": "core-core-ai-words"
+    },
+    {
+      "from": "pkg-explorer",
+      "to": "core-explorer-terms"
+    },
+    {
+      "from": "core-explorer-page",
+      "to": "core-explorer-terms",
+      "dashed": true,
+      "label": "imports"
+    },
+    {
+      "from": "core-explorer-terms",
+      "to": "core-core-ai-words",
+      "dashed": true,
+      "label": "imports"
+    },
+    {
+      "from": "core-explorer-words-shelf-model",
+      "to": "core-core-ai-words",
+      "dashed": true,
+      "label": "imports"
     }
   ],
-  "updatedAt": "2026-12-06T21:04:51.205Z"
+  "updatedAt": "2026-12-06T21:05:20.369Z"
 }

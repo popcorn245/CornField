@@ -2,7 +2,7 @@
  * @module explorer/account-menu
  *
  * The one menu at the right of the header (`#account-btn` and `#account-menu`): who is signed in, Theme, Freeform layout, Review tokens,
- * Proposals, the links, Sign out, and what powers it. A disclosure: `aria-expanded` says whether it is open, Escape closes it with
+ * Dictionary (explorer/words.js opens it), Proposals, the links, Sign out, and what powers it. A disclosure: `aria-expanded` says whether it is open, Escape closes it with
  * the focus back on the button, and a click outside it or a Tab out of it closes it too. What fills it is in plugins.js (the person, the links,
  * the footer), theme.js (the Theme segment), main.js (Freeform), proposal.js (the list of proposals) and review-tokens.js.
  */
@@ -51,9 +51,9 @@ function onClick(e) {
   if (!accountMenuOpen()) return;
   if (!menu.contains(target)) { closeAccountMenu({ restoreFocus: false }); return; }
   // What opens something of its own takes the focus there; a link or a proposal chosen ends the menu. Theme, Freeform and the list of proposals keep it open
-  const item = target.closest ? target.closest('#tokens-btn, [data-action="open-proposal"], a[href], [data-corn="sign-out"]') : null;
+  const item = target.closest ? target.closest('#tokens-btn, #dictionary-btn, [data-action="open-proposal"], a[href], [data-corn="sign-out"]') : null;
   if (!item) return;
-  closeAccountMenu({ restoreFocus: !item.matches('#tokens-btn') });
+  closeAccountMenu({ restoreFocus: !item.matches('#tokens-btn, #dictionary-btn') });
 }
 
 function onKey(e) {

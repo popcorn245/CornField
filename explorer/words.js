@@ -312,9 +312,11 @@ export function initWords(inst) {
     }),
     inst.on('words:dictionary', (open) => { mem.open = open === undefined ? !mem.open : !!open; redrawLayers(inst); inst.emit('words:changed'); }),
   ];
-  // Dictionary on the Layers menu's Words row: it turns the layer on and opens the dictionary (pressed again, closes it)
+  // Dictionary on the Layers menu's Words row: it turns the layer on and opens the dictionary (pressed again, closes it). Dictionary in the menu at the
+  // top right opens it as it is, with or without a glossary (then on its AI coding shelf)
   if (inst.root && inst.root.addEventListener) {
     offs.push(inst.listen(inst.root, 'click', (e) => {
+      if (e.target && e.target.closest && e.target.closest('[data-action="open-dictionary"]')) { inst.emit('words:dictionary', true); return; }
       const press = e.target && e.target.closest ? e.target.closest('.hx-row-action[data-action="words-dictionary"]') : null;
       if (!press) return;
       if (!mem.open) setLayer(inst, WORDS_LAYER, true, { viewer: true });

@@ -86,7 +86,7 @@ export const markup = ({ edit = true } = {}) => ({
     + '</div>'
     + '</section>',
   menu: '<div id="proposal-wrap">'
-    + '<button type="button" id="proposal-btn" class="hx-account-item" data-action="toggle-proposals-menu" aria-haspopup="true" aria-expanded="false" title="Open a proposal: what a change would add, change and remove" data-corn="proposals-button"><span data-corn-string="proposals">Proposals</span><span class="hx-faint" aria-hidden="true">▾</span></button>'
+    + '<button type="button" id="proposal-btn" class="hx-account-item" data-action="toggle-proposals-menu" aria-haspopup="true" aria-expanded="false" title="Open a proposal: what a change would add, change and remove" data-corn="proposals-button"><span data-corn-string="proposals" data-corn-term="proposal">Proposals</span><span class="hx-faint" aria-hidden="true">▾</span></button>'
     + '<div id="proposal-menu" class="hx-menu hx-menu--proposals" hidden data-corn="proposals-menu"></div>'
     + '</div>',
 });
