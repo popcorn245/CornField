@@ -31,6 +31,7 @@
 
 import { setStrings } from './strings.js';
 import { setProjectLayers } from './layers.js';
+import { setWords } from '../words.js';
 import { mapStyleOf } from './map-style.js';
 import { sessionInit } from './connection.js';
 import { parseSource, signInUrl, originOf, SIGN_IN_PATH } from './source-address.js';
@@ -161,6 +162,7 @@ export function applyConfig(inst, config) {
   setStrings(inst, config.strings);
   mapStyleOf(inst).applyTheme(config.theme);
   setProjectLayers(inst, config.layers);
+  setWords(inst, config.words); // the project's words (spec 0013): the Words layer's row, its marks and what is picked (words.js)
 }
 
 /**

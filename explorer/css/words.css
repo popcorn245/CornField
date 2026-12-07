@@ -1,0 +1,21 @@
+/*
+ * words.css: the Words layer on the map (spec 0013 D3, explorer/words.js). A DOM layer over the map, so one drawing serves both renderers: a node's chips
+ * under its name, a picked word's pill and its dashed ties, and the bar while words are picked. Read by corn-map and corn-review with the map; the
+ * dictionary's rules are dictionary.css (the page's), the node panel's Words section is node-panel.css.
+ * No rule here asks what the document says (`:root`, `html`, `body`, `[data-theme]`), sizes from the window (`vw`, `vh`) or is `position: fixed` unless it says why;
+ * a width rule is a container query on `corn-box` (page.css), a height rule on `corn-page`. base.css loads first.
+ */
+.hx-words { position: absolute; inset: 0; z-index: 1; overflow: hidden; pointer-events: none; }
+.hx-words[hidden] { display: none; }
+.hx-word-chips { position: absolute; transform: translateX(-50%); display: flex; gap: calc(var(--corn-space-1) / 2); white-space: nowrap; }
+.hx-word-chip { display: inline-block; padding: 0 var(--corn-space-1); border-radius: var(--corn-radius-pill); border: var(--corn-border) solid var(--corn-word); background: color-mix(in srgb, var(--corn-ground) 82%, transparent); color: var(--corn-word); font-size: var(--corn-text-xs); line-height: 1.5; }
+.hx-words .hx-word-chip { pointer-events: auto; cursor: pointer; }
+.hx-word-chip--avoid { border-color: var(--corn-word-avoid); color: var(--corn-word-avoid); border-style: dashed; }
+.hx-word-ties { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.hx-word-tie { stroke: var(--corn-word); stroke-width: 1.5; stroke-dasharray: 5 4; opacity: 0.85; }
+.hx-word-tie--avoid { stroke: var(--corn-word-avoid); }
+.hx-word-pill { position: absolute; transform: translate(-50%, -50%); padding: calc(var(--corn-space-1) / 2) var(--corn-space-3); border-radius: var(--corn-radius-pill); border: var(--corn-border-strong) solid var(--corn-word); background: color-mix(in srgb, var(--corn-ground) 88%, transparent); color: var(--corn-word); font-size: var(--corn-text-sm); font-weight: 700; white-space: nowrap; pointer-events: auto; cursor: pointer; }
+
+/* The bar on the map while words are picked: at the foot of the map, so the hint and a picked spec's bar keep the top */
+.hx-words-bar { position: absolute; bottom: var(--corn-space-3); left: 50%; transform: translateX(-50%); z-index: 3; display: flex; align-items: center; gap: var(--corn-space-3); max-width: calc(100% - var(--corn-space-6)); padding: var(--corn-space-1) var(--corn-space-3); border-radius: var(--corn-radius-pill); font-size: var(--corn-text-sm); color: var(--corn-text); }
+.hx-words-bar-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

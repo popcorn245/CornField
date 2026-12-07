@@ -105,6 +105,9 @@ export const STRINGS = Object.freeze({
   copySpec: 'Copy Spec',
   frame: 'Frame them',
   throughChildren: "Include its children's lines",
+  // The dictionary (spec 0013 D4)
+  dictionary: 'Dictionary',
+  findWord: 'Find a word',
   // The hint, loading and errors
   hintInspect: 'Click a node to see what it is',
   hintInspectTouch: 'Tap a node to see what it is',

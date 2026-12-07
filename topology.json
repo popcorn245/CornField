@@ -1994,7 +1994,7 @@
       "label": "account-menu.js",
       "type": "core",
       "file": "explorer/account-menu.js",
-      "summary": "The one menu at the right of the header (`#account-btn` and `#account-menu`): who is signed in, Theme, Freeform layout, Review tokens, Proposals, the links, Sign out, and what powers it.",
+      "summary": "The one menu at the right of the header (`#account-btn` and `#account-menu`): who is signed in, Theme, Freeform layout, Review tokens, Dictionary (explorer/words.js opens it), Proposals, the links,…",
       "r": 20,
       "color": "#14b8a6",
       "desc": "The one menu at the right of the header (`#account-btn` and `#account-menu`): who is signed in, Theme, Freeform layout, Review tokens, Proposals, the links, Sign out, and what powers it. (explorer/account-menu.js)"
@@ -3337,6 +3337,106 @@
       "r": 18,
       "color": "#38bdf8",
       "desc": "Spec 0017: Memory (what a project knows, from Cognee, beside the map of what it is) (docs/specs/0017-memory.md)."
+    },
+    {
+      "id": "core-core-glossary",
+      "label": "glossary.js",
+      "type": "core",
+      "file": "core/glossary.js",
+      "summary": "The project's own words (spec 0013 D1, D2): read from the glossary grill-with-docs keeps (its domain-modeling half), in its format.",
+      "r": 20,
+      "color": "#14b8a6",
+      "desc": "The project's own words (spec 0013 D1, D2): read from the glossary grill-with-docs keeps (its domain-modeling half), in its format. (core/glossary.js)"
+    },
+    {
+      "id": "core-core-words",
+      "label": "words.js",
+      "type": "core",
+      "file": "core/words.js",
+      "summary": "The project's words as the page and `validate` both use them (spec 0013): a word's id, the tokens of a node's name, whether a name holds a word, and the glossary the page is sent, checked before an…",
+      "r": 20,
+      "color": "#14b8a6",
+      "desc": "The project's words as the page and `validate` both use them (spec 0013): a word's id, the tokens of a node's name, whether a name holds a word, and the glossary the page is sent, checked before an… (core/words.js)"
+    },
+    {
+      "id": "core-explorer-pieces-dictionary",
+      "label": "dictionary.js",
+      "type": "core",
+      "file": "explorer/pieces/dictionary.js",
+      "summary": "The dictionary as a piece (spec 0013 D4): the project's words by area and section, each with its meaning; a picked word also with the words to avoid, the nodes tagged with it (each selects its node…",
+      "r": 20,
+      "color": "#14b8a6",
+      "desc": "The dictionary as a piece (spec 0013 D4): the project's words by area and section, each with its meaning; a picked word also with the words to avoid, the nodes tagged with it (each selects its node… (explorer/pieces/dictionary.js)"
+    },
+    {
+      "id": "core-explorer-words-model",
+      "label": "words-model.js",
+      "type": "core",
+      "file": "explorer/words-model.js",
+      "summary": "What the Words layer and the search say of the project's words (spec 0013 D3), as plain data and markup.",
+      "r": 20,
+      "color": "#14b8a6",
+      "desc": "What the Words layer, the dictionary and the node panel say of the project's words (spec 0013 D3, D4, D5), as plain data and markup. (explorer/words-model.js)"
+    },
+    {
+      "id": "core-explorer-words",
+      "label": "words.js",
+      "type": "core",
+      "file": "explorer/words.js",
+      "summary": "The project's words on an instance (spec 0013 D3, D4, D5): the glossary the config carries (`config.words`, core/glossary.js `clientWords`), the Words layer over the map, and picking words.",
+      "r": 20,
+      "color": "#14b8a6",
+      "desc": "The project's words on an instance (spec 0013 D3, D4, D5): the glossary the config carries (`config.words`, core/glossary.js `clientWords`), the Words layer over the map, and picking words. (explorer/words.js)"
+    },
+    {
+      "id": "core-explorer-words-lib",
+      "label": "words-lib.js",
+      "type": "core",
+      "file": "explorer/words-lib.js",
+      "summary": "What words.js loads only once a project has a glossary (spec 0013): reading the glossary (core/words.js) and what the Words layer, the search and the node panel make of it (words-model.js, words-pa…",
+      "r": 20,
+      "color": "#14b8a6",
+      "desc": "What words.js loads only once a project has a glossary (spec 0013): reading the glossary (core/words.js) and what the Words layer, the search and the node panel make of it (words-model.js, words-pa… (explorer/words-lib.js)"
+    },
+    {
+      "id": "core-explorer-words-panel-model",
+      "label": "words-panel-model.js",
+      "type": "core",
+      "file": "explorer/words-panel-model.js",
+      "summary": "What the node panel says of a node's words (spec 0013 D5), as markup and plain text.",
+      "r": 20,
+      "color": "#14b8a6",
+      "desc": "What the node panel says of a node's words (spec 0013 D5), as markup and plain text. (explorer/words-panel-model.js)"
+    },
+    {
+      "id": "core-explorer-words-shelf-model",
+      "label": "words-shelf-model.js",
+      "type": "core",
+      "file": "explorer/words-shelf-model.js",
+      "summary": "What the dictionary draws (spec 0013 D4, D6): the project's words and the AI coding shelf, as markup.",
+      "r": 20,
+      "color": "#14b8a6",
+      "desc": "What the dictionary draws of the project's words (spec 0013 D4), as markup. (explorer/words-shelf-model.js)"
+    },
+    {
+      "id": "core-core-ai-words",
+      "label": "ai-words.js",
+      "type": "core",
+      "file": "core/ai-words.js",
+      "summary": "The AI coding shelf (spec 0013 D6): words that explain cornfield and AI coding to a newcomer, each with its meaning and where you meet it in cornfield.",
+      "r": 20,
+      "color": "#14b8a6",
+      "desc": "The AI coding shelf (spec 0013 D6): words that explain cornfield and AI coding to a newcomer, each with its meaning and where you meet it in cornfield. (core/ai-words.js)"
+    },
+    {
+      "id": "core-explorer-terms",
+      "label": "terms.js",
+      "type": "core",
+      "file": "explorer/terms.js",
+      "summary": "The dotted words (spec 0013 D6): where the page uses a word of the AI coding shelf (core/ai-words.js), the word is marked `data-corn-term=\"<id>\"` and drawn with a dotted underline.",
+      "r": 20,
+      "color": "#14b8a6",
+      "desc": "The dotted words (spec 0013 D6): where the page uses a word of the AI coding shelf (core/ai-words.js), the word is marked `data-corn-term=\"<id>\"` and drawn with a dotted underline. (explorer/terms.js)"
     }
   ],
   "edges": [
@@ -11588,7 +11688,243 @@
       "from": "page-doc-docs-specs-0017-memory",
       "to": "page-doc-docs-config",
       "dashed": true
+    },
+    {
+      "from": "pkg-core",
+      "to": "core-core-glossary"
+    },
+    {
+      "from": "core-core-glossary",
+      "to": "core-core-text",
+      "dashed": true,
+      "label": "imports"
+    },
+    {
+      "from": "core-core-validate",
+      "to": "core-core-glossary",
+      "dashed": true,
+      "label": "imports"
+    },
+    {
+      "from": "core-server-server",
+      "to": "core-core-glossary",
+      "dashed": true,
+      "label": "imports"
+    },
+    {
+      "from": "core-server-server",
+      "to": "core-core-repo",
+      "dashed": true,
+      "label": "imports"
+    },
+    {
+      "from": "page-doc-docs-config",
+      "to": "page-doc-docs-specs-0013-words",
+      "dashed": true
+    },
+    {
+      "from": "page-doc-docs-derivers",
+      "to": "page-doc-docs-config",
+      "dashed": true
+    },
+    {
+      "from": "pkg-core",
+      "to": "core-core-words"
+    },
+    {
+      "from": "pkg-explorer",
+      "to": "core-explorer-pieces-dictionary"
+    },
+    {
+      "from": "pkg-explorer",
+      "to": "core-explorer-words-model"
+    },
+    {
+      "from": "pkg-explorer",
+      "to": "core-explorer-words"
+    },
+    {
+      "from": "core-core-glossary",
+      "to": "core-core-words",
+      "dashed": true,
+      "label": "imports"
+    },
+    {
+      "from": "core-explorer-engine-source",
+      "to": "core-explorer-words",
+      "dashed": true,
+      "label": "imports"
+    },
+    {
+      "from": "core-explorer-page-pieces",
+      "to": "core-explorer-pieces-dictionary",
+      "dashed": true,
+      "label": "imports"
+    },
+    {
+      "from": "core-explorer-page",
+      "to": "core-explorer-words",
+      "dashed": true,
+      "label": "imports"
+    },
+    {
+      "from": "core-explorer-pieces-dictionary",
+      "to": "core-explorer-engine-keyboard",
+      "dashed": true,
+      "label": "imports"
+    },
+    {
+      "from": "core-explorer-pieces-dictionary",
+      "to": "core-explorer-engine-piece",
+      "dashed": true,
+      "label": "imports"
+    },
+    {
+      "from": "core-explorer-pieces-dictionary",
+      "to": "core-explorer-engine-selection",
+      "dashed": true,
+      "label": "imports"
+    },
+    {
+      "from": "core-explorer-pieces-dictionary",
+      "to": "core-explorer-words",
+      "dashed": true,
+      "label": "imports"
+    },
+    {
+      "from": "core-explorer-pieces-map",
+      "to": "core-explorer-words",
+      "dashed": true,
+      "label": "imports"
+    },
+    {
+      "from": "core-explorer-words-model",
+      "to": "core-core-text",
+      "dashed": true,
+      "label": "imports"
+    },
+    {
+      "from": "core-explorer-words-model",
+      "to": "core-core-words",
+      "dashed": true,
+      "label": "imports"
+    },
+    {
+      "from": "core-explorer-words",
+      "to": "core-explorer-engine-keyboard",
+      "dashed": true,
+      "label": "imports"
+    },
+    {
+      "from": "core-explorer-words",
+      "to": "core-explorer-engine-layers",
+      "dashed": true,
+      "label": "imports"
+    },
+    {
+      "from": "core-explorer-words",
+      "to": "core-explorer-layer-model",
+      "dashed": true,
+      "label": "imports"
+    },
+    {
+      "from": "pkg-explorer",
+      "to": "core-explorer-words-lib"
+    },
+    {
+      "from": "pkg-explorer",
+      "to": "core-explorer-words-panel-model"
+    },
+    {
+      "from": "pkg-explorer",
+      "to": "core-explorer-words-shelf-model"
+    },
+    {
+      "from": "core-explorer-pieces-dictionary",
+      "to": "core-explorer-words-shelf-model",
+      "dashed": true,
+      "label": "imports"
+    },
+    {
+      "from": "core-explorer-words-lib",
+      "to": "core-core-words",
+      "dashed": true,
+      "label": "imports"
+    },
+    {
+      "from": "core-explorer-words-lib",
+      "to": "core-explorer-words-model",
+      "dashed": true,
+      "label": "imports"
+    },
+    {
+      "from": "core-explorer-words-lib",
+      "to": "core-explorer-words-panel-model",
+      "dashed": true,
+      "label": "imports"
+    },
+    {
+      "from": "core-explorer-words-panel-model",
+      "to": "core-core-text",
+      "dashed": true,
+      "label": "imports"
+    },
+    {
+      "from": "core-explorer-words-panel-model",
+      "to": "core-core-words",
+      "dashed": true,
+      "label": "imports"
+    },
+    {
+      "from": "core-explorer-words-panel-model",
+      "to": "core-explorer-panel-model",
+      "dashed": true,
+      "label": "imports"
+    },
+    {
+      "from": "core-explorer-words-shelf-model",
+      "to": "core-core-text",
+      "dashed": true,
+      "label": "imports"
+    },
+    {
+      "from": "core-explorer-words-shelf-model",
+      "to": "core-explorer-words-model",
+      "dashed": true,
+      "label": "imports"
+    },
+    {
+      "from": "core-explorer-words",
+      "to": "core-explorer-words-lib",
+      "dashed": true,
+      "label": "imports"
+    },
+    {
+      "from": "pkg-core",
+      "to": "core-core-ai-words"
+    },
+    {
+      "from": "pkg-explorer",
+      "to": "core-explorer-terms"
+    },
+    {
+      "from": "core-explorer-page",
+      "to": "core-explorer-terms",
+      "dashed": true,
+      "label": "imports"
+    },
+    {
+      "from": "core-explorer-terms",
+      "to": "core-core-ai-words",
+      "dashed": true,
+      "label": "imports"
+    },
+    {
+      "from": "core-explorer-words-shelf-model",
+      "to": "core-core-ai-words",
+      "dashed": true,
+      "label": "imports"
     }
   ],
-  "updatedAt": "2026-12-03T14:39:11.245Z"
+  "updatedAt": "2026-12-06T21:05:20.369Z"
 }

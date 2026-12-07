@@ -85,11 +85,19 @@ import { createTriggers } from './triggers.js';
 import { brandHead, escapeHtml, themeHead, themeHtmlTag } from './page-head.js';
 import { compressResponse } from './compress.js';
 import { createHistory } from '../core/history.js';
+import { clientWords, readGlossary } from '../core/glossary.js';
+import { repoReader } from '../core/repo.js';
+
+/** The glossary's words for the page (core/glossary.js), read through the repo's reader; null without a repo root or a glossary, or when it cannot be read */
+function projectWords(config) {
+  if (!config.root) return null;
+  try { return clientWords(readGlossary(repoReader(config.root), config.words?.glossary)); } catch { return null; }
+}
 
 export const CORNFIELD_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const EXPLORER_DIR = path.join(CORNFIELD_DIR, 'explorer');
 /** The pure core modules the explorer imports (no Node built-ins, no files): the only ones of core/ served */
-export const BROWSER_CORE = ['schema.js', 'proposal.js', 'personas.js', 'cloud.js', 'text.js', 'mentions.js', 'color.js', 'strings.js', 'layers.js', 'release-notes.js'];
+export const BROWSER_CORE = ['schema.js', 'proposal.js', 'personas.js', 'cloud.js', 'text.js', 'mentions.js', 'color.js', 'strings.js', 'layers.js', 'release-notes.js', 'words.js', 'ai-words.js'];
 /** The explorer files the sign-in pages load: cornfield's tokens, their own stylesheet and the script that applies Light or Dark. Served without a session. */
 const SIGN_IN_FILES = new Set(['/explorer/tokens.css', '/explorer/sign-in.css', '/explorer/theme-boot.js']);
 /** cornfield's own browser sources, by request path */
@@ -267,6 +275,8 @@ export function clientConfig(config, signIn = false) {
     threads: config.threads === false ? false : { label: ideaLabel(config) },
     // The map's git history is read (spec 0014): the page then offers the History layer, a node's commits and Replay
     history: config.history === true,
+    // The project's words (spec 0013 D1), read from its glossary on each ask, as plain data; null when the repo has no glossary
+    words: projectWords(config),
     sources: browserSources(config),
     // Agent runs are followed (and marked on the map) where there is a forge and a sign-in (docs/agents.md)
     ...(config.forge && signIn ? { agents: { runs: true } } : {}),

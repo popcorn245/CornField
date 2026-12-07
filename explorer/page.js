@@ -60,9 +60,11 @@ import { loadSources, applyBranding } from './plugins.js';
 import { applyConfig, fetchConfig } from './engine/source.js';
 import { initTheme, setThemeChoice } from './theme.js';
 import { initAccountMenu } from './account-menu.js';
+import { initTerms } from './terms.js';
 import { watchHeaderFit } from './header-fit.js';
 import { watchHint } from './hint.js';
 import { initHistory } from './history.js';
+import { wantWords } from './words.js';
 
 /** The instance and its map: made by `startPage`, the one of this document */
 let inst;
@@ -185,10 +187,13 @@ export function startPage() {
     renderer: rendererPreference(window.location.search) === 'canvas2d' ? 'canvas2d' : 'auto',
   });
   loadFreeformPositions(inst);
+  const askedWords = new URLSearchParams(window.location.search).get('words'); // ?words=invoice,payment picks them once the glossary is in (words.js, spec 0013 D2)
+  if (askedWords) wantWords(inst, askedWords);
   ensurePagePieces(); // the node panel, the Layers menu, the search, the proposal's bar, the review column and the decision, mounted where index.html has their places (page-pieces.js)
   keepAddress(inst); // ?proposal= follows the open proposal (page-address.js)
   initKeyboard(); // the map by keyboard (the panel's, the Layers menu's and the search's keys are their pieces') (engine/keyboard.js)
   initAccountMenu(); // the one menu at the right of the header (account-menu.js)
+  initTerms(inst); // the dotted words, Work, Thread, Run, …: their meaning on hover and focus (terms.js, spec 0013 D6)
   initSheets();
 
   map.resize();

@@ -34,6 +34,7 @@
  *     proxy: {},                              // { '/api/': 'http://127.0.0.1:3245' }: same-origin paths for a live source
  *     importMap: {},                          // bare imports a repo-local browser module needs: { name: '/repo/path.js' }
  *     history: false,                         // true: read the repo's git history for the History layer, a node's commits and Replay (docs/config.md#history; spec 0014)
+ *     words: { glossary: 'GLOSSARY.md' },     // the project's glossary, and a GLOSSARY-MAP.md beside it, for the Words layer (docs/config.md#words; spec 0013)
  *     dataDir: null,                          // where cornfield keeps its own state (reviews; the SQLite file in v1)
  *   }
  *
@@ -184,12 +185,15 @@ export const DEFAULTS = Object.freeze({
   proxy: {},
   importMap: {},
   history: false,
+  words: { glossary: 'GLOSSARY.md' },
   dataDir: null,
 });
 
 const KEYS = Object.keys(DEFAULTS);
 /** The keys of `proposals` when it is an object: the folder, and whether an approval also lands the spec PR (opt-in, off unless true) */
 export const PROPOSALS_KEYS = Object.freeze(['dir', 'approveLands']);
+/** The keys of `words` (spec 0013): only where the glossary is */
+export const WORDS_KEYS = Object.freeze(['glossary']);
 /** The keys of `worktrees` when it is an object: the folder, and how many days without a change leave a worktree out of the list (default: none is left out) */
 export const WORKTREES_KEYS = Object.freeze(['dir', 'maxAgeDays']);
 const MAX_WORKTREE_AGE_DAYS = 36500;
@@ -396,6 +400,14 @@ export function configProblems(c) {
     }
   }
   if (c.history !== undefined && typeof c.history !== 'boolean') out.push('"history" is true or false: true reads the repo\'s git history (docs/config.md#history).');
+  if (c.words !== undefined) {
+    if (!isObject(c.words)) out.push('"words" is { glossary }: where the project\'s glossary is (docs/config.md#words).');
+    else {
+      for (const k of Object.keys(c.words)) if (!WORDS_KEYS.includes(k)) out.push(`words.${k}: the only key is glossary.`);
+      const g = c.words.glossary;
+      if (g !== undefined && !(inRepo(g) && g.endsWith('.md'))) out.push('words.glossary is the path of a Markdown file inside the repo, like "GLOSSARY.md" or "docs/GLOSSARY.md".');
+    }
+  }
   if (c.releaseNotes !== undefined) {
     if (!isObject(c.releaseNotes)) out.push('"releaseNotes" is { breakingLabel }.');
     else if (c.releaseNotes.breakingLabel !== undefined && (!isText(c.releaseNotes.breakingLabel) || c.releaseNotes.breakingLabel.includes(','))) out.push('releaseNotes.breakingLabel is a label\'s name, like "breaking".');
@@ -611,6 +623,7 @@ export async function loadConfig(root, { env = process.env, file } = {}) {
     releaseNotes: { ...DEFAULTS.releaseNotes, ...(raw.releaseNotes || {}) },
     deploys: { ...DEFAULTS.deploys, ...(raw.deploys || {}) },
     agents: { ...DEFAULTS.agents, ...(raw.agents || {}) },
+    words: { ...DEFAULTS.words, ...(raw.words || {}) },
   };
   config.theme = { ...structuredClone(DEFAULTS.theme), ...(raw.theme || {}) };
   config.brand = { ...DEFAULTS.brand, ...(raw.brand || {}) };
