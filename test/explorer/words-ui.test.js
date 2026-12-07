@@ -41,7 +41,7 @@ const MAP = {
 };
 const WORDS = [
   { id: 'invoice', name: 'Invoice', meaning: 'A request for payment <i>sent</i> to a customer.', avoid: ['bill', 'statement'], area: 'Billing', section: null, related: ['payment'], file: 'GLOSSARY.md' },
-  { id: 'payment', name: 'Payment', meaning: 'Money a customer has paid.', avoid: [], area: 'Billing', section: null, related: ['invoice'], file: 'GLOSSARY.md' },
+  { id: 'payment', name: 'Payment', meaning: 'Money a customer has paid.', avoid: [], fields: [{ label: 'Name it', text: 'the past tense: <b>paid</b>, never owed.' }], area: 'Billing', section: null, related: ['invoice'], file: 'GLOSSARY.md' },
 ];
 
 const $ = (id) => document.getElementById(id);
@@ -156,6 +156,17 @@ describe('the node panel', () => {
     expect(wordsOf(inst()).picked).toEqual(['invoice']);
   });
 
+  it('shows a word\'s fields under its meaning', async () => {
+    mount();
+    selectNode(pick('payments'));
+    await settle();
+    const row = $('drawer-words').querySelector('.hx-word-row[data-word="payment"]');
+    const field = row.querySelector('.hx-word-field');
+    expect(field.textContent).toBe('Name it: the past tense: <b>paid</b>, never owed.');
+    expect(field.querySelector('b')).toBe(null);
+    expect(row.querySelector('.hx-word-meaning').textContent).toBe('Money a customer has paid.');
+  });
+
   it('says a word to avoid and the word to use', async () => {
     mount();
     selectNode(pick('bills'));
@@ -190,6 +201,19 @@ describe('the dictionary', () => {
     expect([...sheet.querySelectorAll('.hx-dict-entry.is-picked [data-word-node]')].map((b) => b.textContent)).toEqual(['api', 'invoices', 'bills']);
     click(sheet.querySelector('.hx-dict-entry.is-picked [data-word-node="invoices"]'));
     expect(state.selectedNode && state.selectedNode.id).toBe('invoices');
+  });
+
+  it('shows each word\'s fields under its meaning, and finds a word by them', async () => {
+    mount();
+    inst().emit('words:dictionary', true);
+    await settle();
+    const entry = q('.hx-dict-entry[data-word="payment"]');
+    expect([...entry.querySelectorAll('.hx-dict-field')].map((p) => p.textContent)).toEqual(['Name it: the past tense: <b>paid</b>, never owed.']);
+    expect(q('.hx-dict-entry[data-word="invoice"] .hx-dict-field')).toBe(null);
+    const field = q('[data-corn="dictionary-find"]');
+    field.value = 'never owed';
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(qa('.hx-dict-entry').map((e) => e.dataset.word)).toEqual(['payment']);
   });
 
   it('finds a word, and closes on Escape', async () => {

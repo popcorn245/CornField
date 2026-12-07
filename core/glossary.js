@@ -12,6 +12,7 @@
  *   **Invoice**:
  *   A request for payment for an **Order**, sent to its **Customer** after delivery.
  *   _Avoid_: Bill, payment request
+ *   _Name it_: a noun for the paper, never a verb   ← any other `_Label_:` line is a field of the word, kept apart from its meaning
  *
  * One `GLOSSARY.md` at the root, or one per area mapped from a `GLOSSARY-MAP.md` beside it:
  *
@@ -38,11 +39,17 @@ export const GLOSSARY_MAP_FILE = 'GLOSSARY-MAP.md';
 export const MAX_GLOSSARY_FILES = 50;
 /** A word's meaning, cut to this many characters */
 const MAX_MEANING = 600;
+/** A word's labelled lines (`_Name it_: …`): at most this many, each label and text cut to size (core/words.js cuts the page's copy the same) */
+export const MAX_FIELDS = 8;
+const MAX_FIELD_LABEL = 40;
+const MAX_FIELD_TEXT = 300;
 
 const HEADING = /^(#{1,6})\s+(.+?)\s*#*\s*$/;
 /** `**Word**:`, `**Word:**`, or `**Word**: meaning on the same line` */
 const ENTRY = /^\*\*([^*]+?)(?::\*\*|\*\*\s*:)\s*(.*)$/;
 const AVOID = /^_Avoid_\s*:\s*(.*)$/i;
+/** Any other italic label: `_Name it_: a finishing verb and the thing` is a field of the word, not part of its meaning */
+const FIELD = /^_([^_]+?)_\s*:\s*(.*)$/;
 const BOLD = /\*\*([^*]+?)\*\*/g;
 
 /** The words to avoid on an `_Avoid_:` line: comma-separated, a trailing full stop dropped */
@@ -52,8 +59,8 @@ const avoidList = (text) => text.replace(/\.\s*$/, '').split(',').map((s) => s.t
  * One glossary file's words.
  * @param {string} text the file, LF line endings
  * @param {string} file its path in the repo, for messages and for each word
- * @returns {{ area: string|null, words: { id: string, name: string, meaning: string, avoid: string[], area: string|null, section: string|null, file: string, named: string[] }[], problems: string[] }}
- *   `named` are the bold words a meaning names (ids), before they are checked against the glossary
+ * @returns {{ area: string|null, words: { id: string, name: string, meaning: string, avoid: string[], fields: { label: string, text: string }[], area: string|null, section: string|null, file: string, named: string[] }[], problems: string[] }}
+ *   `fields` are the word's other `_Label_: text` lines, in file order; `named` are the bold words its meaning and fields name (ids), before they are checked against the glossary
  */
 export function parseGlossary(text, file = GLOSSARY_FILE) {
   const words = [];
@@ -65,7 +72,9 @@ export function parseGlossary(text, file = GLOSSARY_FILE) {
   const close = () => {
     if (!cur) return;
     cur.meaning = cur.meaning.join(' ').replace(/\s+/g, ' ').trim().slice(0, MAX_MEANING);
-    cur.named = [...new Set([...cur.meaning.matchAll(BOLD)].map((m) => wordId(m[1])).filter((id) => id && id !== cur.id))];
+    cur.fields = cur.fields.slice(0, MAX_FIELDS);
+    const bold = [cur.meaning, ...cur.fields.map((f) => f.text)].flatMap((t) => [...t.matchAll(BOLD)]);
+    cur.named = [...new Set(bold.map((m) => wordId(m[1])).filter((id) => id && id !== cur.id))];
     if (!cur.meaning) problems.push(`${file}: the word ${quote(cur.name)} has no meaning.`);
     words.push(cur);
     cur = null;
@@ -87,13 +96,20 @@ export function parseGlossary(text, file = GLOSSARY_FILE) {
       const name = e[1].trim();
       const id = wordId(name);
       if (!id) { problems.push(`${file}: ${quote(name)} has no letters or digits to make a word's id of.`); continue; }
-      cur = { id, name, meaning: e[2] ? [e[2]] : [], avoid: [], area, section, file, named: [] };
+      cur = { id, name, meaning: e[2] ? [e[2]] : [], avoid: [], fields: [], area, section, file, named: [] };
       continue;
     }
     if (!cur) continue;
-    if (line === '') { if (cur.meaning.length || cur.avoid.length) close(); continue; }
+    if (line === '') { if (cur.meaning.length || cur.avoid.length || cur.fields.length) close(); continue; }
     const a = AVOID.exec(line);
     if (a) { cur.avoid.push(...avoidList(a[1])); continue; }
+    const f = FIELD.exec(line);
+    if (f) {
+      const label = f[1].replace(/\s+/g, ' ').trim().slice(0, MAX_FIELD_LABEL);
+      const fieldText = f[2].replace(/\s+/g, ' ').trim().slice(0, MAX_FIELD_TEXT);
+      if (label && fieldText) cur.fields.push({ label, text: fieldText });
+      continue;
+    }
     cur.meaning.push(line);
   }
   close();
@@ -180,7 +196,7 @@ export function readGlossary(io, glossary = GLOSSARY_FILE) {
  */
 export function clientWords(glossary) {
   if (!glossary) return null;
-  return glossary.words.map((w) => ({ id: w.id, name: w.name, meaning: w.meaning, avoid: w.avoid, area: w.area, section: w.section, related: w.related, file: w.file }));
+  return glossary.words.map((w) => ({ id: w.id, name: w.name, meaning: w.meaning, avoid: w.avoid, fields: w.fields, area: w.area, section: w.section, related: w.related, file: w.file }));
 }
 
 /**

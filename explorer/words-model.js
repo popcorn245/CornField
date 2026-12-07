@@ -11,7 +11,8 @@
  *   pickLine(pick, glossary)          the bar's words: `Invoice: 6 nodes tied, 1 says a word to avoid`
  *   wordsRowOf(glossary, index, color, { open })   the Layers menu's row under Overlays, with Dictionary on it
  *   chipsOf(node, glossary, index)    a node's chips on the map: its words, then the words to avoid its name uses (`⚠ bill`)
- *   findWords(glossary, query)        a word by its name, its meaning or a word to avoid, the name's matches first
+ *   fieldsHtml(word, cls)             a word's labelled lines under its meaning: `Name it: a finishing verb and the thing`
+ *   findWords(glossary, query)        a word by its name, its meaning, a labelled line or a word to avoid, the name's matches first
  *
  * What only the dictionary draws is in words-shelf-model.js, and what only the node panel draws in words-panel-model.js, so a map alone (corn-map)
  * carries neither.
@@ -94,7 +95,16 @@ export function chipsOf(node, glossary, index) {
   return out;
 }
 
-/** A word by its name, its meaning or one of its words to avoid: the name's matches first, then the rest, each in the glossary's order */
+/**
+ * A word's labelled lines (`_Name it_: …`) as markup, each `Label: text` under the meaning; '' when it has none. Escaped.
+ * @param {{ fields?: { label: string, text: string }[] }} word
+ * @param {string} cls the class of each line, as the meaning beside it is styled (`hx-dict-field`, `hx-word-field`)
+ */
+export function fieldsHtml(word, cls) {
+  return (word.fields || []).map((f) => `<p class="${cls}"><span class="${cls}-k">${esc(f.label)}:</span> ${esc(f.text)}</p>`).join('');
+}
+
+/** A word by its name, its meaning, one of its labelled lines or one of its words to avoid: the name's matches first, then the rest, each in the glossary's order */
 export function findWords(glossary, query) {
   if (!glossary) return [];
   const q = String(query || '').trim().toLowerCase();
@@ -103,7 +113,7 @@ export function findWords(glossary, query) {
   const rest = [];
   for (const w of glossary.list) {
     if (w.name.toLowerCase().includes(q) || w.id.includes(q)) name.push(w);
-    else if (w.meaning.toLowerCase().includes(q) || w.avoid.some((a) => a.toLowerCase().includes(q))) rest.push(w);
+    else if (w.meaning.toLowerCase().includes(q) || (w.fields || []).some((f) => f.text.toLowerCase().includes(q)) || w.avoid.some((a) => a.toLowerCase().includes(q))) rest.push(w);
   }
   return [...name, ...rest];
 }

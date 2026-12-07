@@ -11924,7 +11924,13 @@
       "to": "core-core-ai-words",
       "dashed": true,
       "label": "imports"
+    },
+    {
+      "from": "core-explorer-words-panel-model",
+      "to": "core-explorer-words-model",
+      "dashed": true,
+      "label": "imports"
     }
   ],
-  "updatedAt": "2026-12-06T21:05:20.369Z"
+  "updatedAt": "2026-12-07T09:10:45.780Z"
 }

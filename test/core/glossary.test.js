@@ -67,6 +67,41 @@ describe('parseGlossary', () => {
     expect(words.map((w) => w.name)).toEqual(['Run']);
   });
 
+  it('reads a labelled line as a field of the word, not part of its meaning', () => {
+    const text = '# Plan\n\n**Goal**:\nA definite outcome with no date; it is reached through **Quests**.\n_Name it_: a finishing verb and the thing: Release an EP, Buy a House.\n_Avoid_: Dream, objective\n';
+    const [goal] = parseGlossary(text).words;
+    expect(goal.meaning).toBe('A definite outcome with no date; it is reached through **Quests**.');
+    expect(goal.meaning).not.toContain('Name it');
+    expect(goal.fields).toEqual([{ label: 'Name it', text: 'a finishing verb and the thing: Release an EP, Buy a House.' }]);
+    expect(goal.avoid).toEqual(['Dream', 'objective']);
+  });
+
+  it('keeps two fields in file order', () => {
+    const text = '# Plan\n\n**Quest**:\n_Name it_: a verb and its object.\nA step toward a goal.\n_Test_: done in a season.\n';
+    const [quest] = parseGlossary(text).words;
+    expect(quest.meaning).toBe('A step toward a goal.');
+    expect(quest.fields).toEqual([{ label: 'Name it', text: 'a verb and its object.' }, { label: 'Test', text: 'done in a season.' }]);
+  });
+
+  it('counts a word a field names in bold as a related word', () => {
+    const text = '# Plan\n\n**Quest**:\nA step.\n_Name it_: smaller than its **Goal**.\n\n**Goal**:\nAn outcome.\n';
+    const { words } = parseGlossary(text);
+    expect(words[0].named).toEqual(['goal']);
+    const g = readGlossary({ exists: (rel) => rel === 'GLOSSARY.md', read: () => text });
+    expect(g.words[0].related).toEqual(['goal']);
+  });
+
+  it('reads a labelled line before any meaning as a field, and the word still needs a meaning', () => {
+    const { words, problems } = parseGlossary('# A\n\n**Lone**:\n_Name it_: a noun.\n\n**Full**:\n_Name it_: a verb.\nIt is.\n', 'G.md');
+    expect(problems).toEqual(['G.md: the word "Lone" has no meaning.']);
+    expect(words[0].fields).toEqual([{ label: 'Name it', text: 'a noun.' }]);
+    expect(words[1]).toMatchObject({ meaning: 'It is.', fields: [{ label: 'Name it', text: 'a verb.' }] });
+  });
+
+  it('reads a glossary without labelled lines as before: no fields', () => {
+    for (const w of parseGlossary(BILLING).words) expect(w.fields).toEqual([]);
+  });
+
   it('says when a word has no meaning', () => {
     expect(parseGlossary('# A\n\n**Empty**:\n\n**Full**:\nIt is.\n', 'G.md').problems).toEqual(['G.md: the word "Empty" has no meaning.']);
   });
@@ -204,7 +239,7 @@ describe('the page\'s data', () => {
     write('GLOSSARY.md', BILLING);
     const words = clientConfig(config).words;
     expect(words.map((w) => w.id)).toEqual(['invoice', 'customer', 'order-line', 'order']);
-    expect(words[0]).toEqual({ id: 'invoice', name: 'Invoice', meaning: 'A request for payment for an **Order**, sent to its **Customer** after delivery.', avoid: ['Bill', 'payment request'], area: 'Billing', section: null, related: ['order', 'customer'], file: 'GLOSSARY.md' });
+    expect(words[0]).toEqual({ id: 'invoice', name: 'Invoice', meaning: 'A request for payment for an **Order**, sent to its **Customer** after delivery.', avoid: ['Bill', 'payment request'], fields: [], area: 'Billing', section: null, related: ['order', 'customer'], file: 'GLOSSARY.md' });
     expect(clientWords(null)).toBeNull();
   });
 });

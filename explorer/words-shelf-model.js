@@ -10,7 +10,7 @@
  */
 
 import { escapeHtml as esc } from '../core/text.js';
-import { findWords, plural } from './words-model.js';
+import { fieldsHtml, findWords, plural } from './words-model.js';
 import { AI_SECTIONS, AI_WORDS, findAiWords } from '../core/ai-words.js';
 
 /** The dictionary lists at most this many nodes under a word before "and N more" */
@@ -53,7 +53,7 @@ export function shelfHtml(glossary, index, { query = '', picked = [], labelOf = 
     const it = index.byWord.get(w.id) || { tagged: [], avoided: new Map() };
     const on = picked.includes(w.id);
     const head = `<button type="button" class="hx-dict-word" data-corn="row" data-word-pick="${esc(w.id)}" aria-pressed="${on}"><span class="hx-dict-name">${esc(w.name)}</span><span class="hx-dict-count">${esc(plural(it.tagged.length, 'node'))}</span></button>`;
-    const meaning = w.meaning ? `<p class="hx-dict-meaning">${esc(w.meaning)}</p>` : '';
+    const meaning = (w.meaning ? `<p class="hx-dict-meaning">${esc(w.meaning)}</p>` : '') + fieldsHtml(w, 'hx-dict-field');
     if (!on) return `<li class="hx-dict-entry" data-word="${esc(w.id)}">${head}${meaning}</li>`;
     const avoid = w.avoid.length ? `<div class="hx-dict-part"><h4>Avoid</h4><p>${w.avoid.map((a) => `<span class="hx-word-chip hx-word-chip--avoid">${esc(a)}</span>`).join(' ')}</p></div>` : '';
     const tagged = it.tagged.length ? `<div class="hx-dict-part"><h4>Tagged on</h4><ul class="hx-dict-nodes">${it.tagged.slice(0, TAGGED_CAP).map((n) => `<li><button type="button" class="hx-textbtn" data-corn="text-link" data-word-node="${esc(n)}">${esc(labelOf(n))}</button></li>`).join('')}${it.tagged.length > TAGGED_CAP ? `<li class="hx-faint">… and ${it.tagged.length - TAGGED_CAP} more</li>` : ''}</ul></div>` : '<div class="hx-dict-part"><p class="hx-faint">No node carries this word yet.</p></div>';

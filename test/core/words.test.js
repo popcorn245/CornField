@@ -52,6 +52,30 @@ describe('clientGlossary', () => {
   });
 });
 
+describe('clientGlossary and a word\'s fields', () => {
+  it('passes fields through, the bold read plain, and cuts them to size', () => {
+    const g = clientGlossary([{
+      id: 'goal', name: 'Goal', meaning: 'An outcome.',
+      fields: [
+        { label: 'Name it', text: 'a finishing verb, smaller than a **Vision**.' },
+        { label: 'L'.repeat(100), text: 't'.repeat(1000) },
+        { label: '', text: 'no label' }, { label: 'No text', text: '  ' }, null, 'x', { label: 7, text: 'n' },
+        ...Array.from({ length: 12 }, (_, i) => ({ label: `F${i}`, text: 'x' })),
+      ],
+    }]);
+    const { fields } = g.list[0];
+    expect(fields[0]).toEqual({ label: 'Name it', text: 'a finishing verb, smaller than a Vision.' });
+    expect(fields[1].label).toHaveLength(40);
+    expect(fields[1].text).toHaveLength(300);
+    expect(fields).toHaveLength(8);
+    expect(fields.slice(2).map((f) => f.label)).toEqual(['F0', 'F1', 'F2', 'F3', 'F4', 'F5']);
+  });
+  it('is no fields when there are none, or they are not a list', () => {
+    expect(clientGlossary([{ id: 'a', name: 'A', meaning: 'm' }]).list[0].fields).toEqual([]);
+    expect(clientGlossary([{ id: 'a', name: 'A', meaning: 'm', fields: 'Name it: x' }]).list[0].fields).toEqual([]);
+  });
+});
+
 describe('a node and the words', () => {
   const g = clientGlossary(WORDS);
   it('carries only the words the glossary holds, each once', () => {
