@@ -54,6 +54,16 @@ const orNull = (v, max) => { const s = text(v, max); return s || null; };
 /** A meaning as it reads: the glossary's bold (`**Order**`, how it names a related word) is the word alone; the related words are listed on their own */
 const plain = (v) => (typeof v === 'string' ? v.replace(/\*\*([^*]+?)\*\*/g, '$1') : v);
 
+/** At most this many labelled lines (`_Name it_: …`) a word, each label and text cut to size */
+export const MAX_FIELDS = 8;
+
+/** A word's labelled lines as the page takes them: `{ label, text }` each, the bold read plain, empty ones dropped */
+const fieldsOf = (v) => (Array.isArray(v) ? v : [])
+  .filter((f) => f && typeof f === 'object')
+  .map((f) => ({ label: text(f.label, 40), text: text(plain(f.text), 300) }))
+  .filter((f) => f.label && f.text)
+  .slice(0, MAX_FIELDS);
+
 /**
  * The glossary as the page takes it (`config.words`, core/glossary.js `clientWords`): a list of words, each checked and cut to size, the ids
  * unique, the related words only the ones the glossary holds. Anything else is no glossary (null): the page then has no Words layer.
@@ -61,7 +71,7 @@ const plain = (v) => (typeof v === 'string' ? v.replace(/\*\*([^*]+?)\*\*/g, '$1
  * @param {unknown} raw
  * @returns {null | { list: Word[], byId: Map<string, Word> }}
  *
- * @typedef {{ id: string, name: string, meaning: string, avoid: string[], area: string|null, section: string|null, related: string[], file: string,
+ * @typedef {{ id: string, name: string, meaning: string, avoid: string[], fields: { label: string, text: string }[], area: string|null, section: string|null, related: string[], file: string,
  *   tokens: string[], avoidTokens: { a: string, t: string[] }[] }} Word
  */
 export function clientGlossary(raw) {
@@ -74,7 +84,7 @@ export function clientGlossary(raw) {
     if (!name) continue;
     const avoid = (Array.isArray(w.avoid) ? w.avoid : []).map((a) => text(a, 80)).filter(Boolean).slice(0, 20);
     const word = {
-      id: w.id, name, meaning: text(plain(w.meaning), 600), avoid, area: orNull(w.area, 120), section: orNull(w.section, 120),
+      id: w.id, name, meaning: text(plain(w.meaning), 600), avoid, fields: fieldsOf(w.fields), area: orNull(w.area, 120), section: orNull(w.section, 120),
       related: (Array.isArray(w.related) ? w.related : []).filter((r) => typeof r === 'string' && ID.test(r)).slice(0, 40),
       file: text(w.file, 300),
       tokens: nameTokens(name), avoidTokens: avoid.map((a) => ({ a, t: nameTokens(a) })).filter((x) => x.t.length),

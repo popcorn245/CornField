@@ -255,4 +255,6 @@ button.hx-word-chip--btn:hover, button.hx-word-chip--btn:focus-visible { backgro
 .hx-word-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--corn-space-2); }
 .hx-word-row p { margin: 0 0 var(--corn-space-1); }
 .hx-word-meaning { color: var(--corn-text-2); }
+.hx-word-field { margin: 0; color: var(--corn-text-2); }
+.hx-word-field-k { font-weight: 600; color: var(--corn-text); }
 .hx-word-warn { color: var(--corn-word-avoid); font-weight: 700; }

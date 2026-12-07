@@ -29,6 +29,8 @@
 .hx-dict-name { font-weight: 700; color: var(--corn-word); }
 .hx-dict-count { font-size: var(--corn-text-xs); color: var(--corn-text-3); }
 .hx-dict-meaning { margin: var(--corn-space-1) 0 0; font-size: var(--corn-text-sm); color: var(--corn-text-2); }
+.hx-dict-field { margin: var(--corn-space-1) 0 0; font-size: var(--corn-text-sm); color: var(--corn-text-2); }
+.hx-dict-field-k { font-weight: 600; color: var(--corn-text); }
 .hx-dict-part h4 { margin: var(--corn-space-2) 0 var(--corn-space-1); font-size: var(--corn-text-xs); letter-spacing: 0.08em; text-transform: uppercase; color: var(--corn-text-3); }
 .hx-dict-part p { margin: 0; }
 .hx-word-avoid { color: var(--corn-word-avoid); }
