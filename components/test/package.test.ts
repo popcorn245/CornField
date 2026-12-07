@@ -417,9 +417,13 @@ describe('what a build leaves in dist/ (D11)', () => {
     for (const [module, probe] of Object.entries(probes)) expect(reviewText.includes(probe), module).toBe(true);
     // one engine: every chunk a map loads but its own shell is one the review loads, so a page with both fetches each once
     for (const f of map.filter((x) => x.startsWith('chunks/') && !x.startsWith('chunks/corn-map-'))) expect(review.has(f), f).toBe(true);
-    // no cycle: walking the chunks (dynamic imports too) never comes back to where it started
+    // no cycle: walking the chunks' static imports never comes back to where it started. A way back through `import()` is not a cycle a
+    // load can wait on: `import()` runs once the chunk that runs it has finished, so the chunk it loads may import that chunk, and what it
+    // shares with it (words-lib.js, the Words layer's models a map loads only with a glossary, uses the engine's escaping and the panel's sections)
     const files = ['index.js', ...componentTags().map((t) => `${t}.js`), ...fs.readdirSync(path.join(dist, 'chunks')).filter((f) => f.endsWith('.js')).map((f) => `chunks/${f}`)];
-    for (const f of files) for (const t of edges(f, true)) expect(reach(t, true).has(f), `${t} leads back to ${f}`).toBe(false);
+    for (const f of files) for (const t of edges(f, false)) expect(reach(t, false).has(f), `${t} leads back to ${f}`).toBe(false);
+    // and the chunks a map loads lazily are reached from it: none is left in dist/ that nothing loads
+    for (const f of files.filter((x) => x.startsWith('chunks/'))) expect(files.some((g) => g !== f && edges(g, true).includes(f)), `${f} is loaded by nothing`).toBe(true);
   });
 
   it('is ES modules that register the tag when loaded, and no more than that: no top-level fetch, no document write', () => {
