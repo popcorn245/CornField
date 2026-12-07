@@ -22,9 +22,10 @@ import * as proposal from './pieces/proposal.js';
 import * as changes from './pieces/changes.js';
 import * as decision from './pieces/decision.js';
 import * as work from './pieces/work.js';
+import * as dictionary from './pieces/dictionary.js';
 
 /** The pieces of the page, in the order they are mounted (the node panel registers its sheet; search and the Layers menu follow the map) */
-const PIECES = { 'node-panel': nodePanel, layers, search, proposal, changes, decision, work }; // (the decision's place is inside the changes piece's column: it follows it)
+const PIECES = { 'node-panel': nodePanel, layers, search, proposal, changes, decision, work, dictionary }; // (the decision's place is inside the changes piece's column: it follows it)
 const mounted = new Map(); // name -> { handle, markers: Comment[] }
 const optionsOf = new Map(); // name -> what the page tells a piece besides its places (a checker, a clock)
 

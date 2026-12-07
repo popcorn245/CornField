@@ -193,7 +193,7 @@ export function mount(root, inst, options = {}) {
     scope.on('node:close', () => { fn.dropDetail(); if (m.behind) fn.closeForge({ restoreFocus: false }); });
     scope.on('node:back', () => fn.rowBack()); // the node panel closing gives the focus back to the row that chose it
     scope.on('panel:back', () => fn.panelBack());
-    scope.on('thread:start', ({ node }) => { if (ui.threadsOn && node) fn.startThread(node); });
+    scope.on('thread:start', ({ node, title, text }) => { if (ui.threadsOn && node) fn.startThread(node, { title, text }); });
     // The map or the proposal changed the nodes: the lights follow them. The header's Proposals menu reads the same list: the Specs tab and its count follow
     scope.on('scene', fn.onNodesChange);
     scope.own(P.onProposalListing(inst, () => { fn.paintWaiting(); if (ui.open) fn.paint(); }));
