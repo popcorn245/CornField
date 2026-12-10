@@ -15,7 +15,7 @@ import { componentTags, tokensCss, version } from '../scripts/shared.mjs';
 // @ts-expect-error plain JS
 import { declarationsOf, defaultTokensCss, parseRules } from '../scripts/tokens.mjs';
 // @ts-expect-error plain JS
-import { analyzeComponents, typesFor, writeTypes } from '../scripts/types.mjs';
+import { analyzeComponents } from '../scripts/types.mjs';
 // @ts-expect-error plain JS
 import { measure } from '../scripts/size-budget.mjs';
 // @ts-expect-error plain JS
@@ -82,9 +82,12 @@ describe('the generated default tokens (D7)', () => {
 });
 
 describe('the type declarations (D11)', () => {
+  // StencilRS writes components.d.ts during the build (`dts`), scripts/types.mjs the files around it: the declarations under test are the built ones
+  if (!fs.existsSync(path.join(dist, 'types', 'components.d.ts'))) execFileSync(process.execPath, [path.join(PACKAGE, 'scripts', 'build.mjs')], { cwd: PACKAGE, stdio: 'pipe' });
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'corn-types-'));
   const types = path.join(tmp, 'types');
-  writeTypes(types);
+  fs.cpSync(path.join(dist, 'types'), types, { recursive: true });
+  const declarations = fs.readFileSync(path.join(types, 'components.d.ts'), 'utf8');
 
   /** Compiles `source` as a consumer's file next to the generated declarations; returns the messages of what it did not accept */
   function compile(source: string) {
@@ -95,18 +98,20 @@ describe('the type declarations (D11)', () => {
   }
 
   it('writes declarations for the tag, its properties, its events and its methods', () => {
-    const text = fs.readFileSync(path.join(types, 'components.d.ts'), 'utf8');
-    for (const word of ['interface HTMLCornMapElement', "'corn-map': HTMLCornMapElement", 'interface CornMapCustomEvent<T>', "'cornSelect':", "'cornReady':", "'topology'?:", "'node'?:", "'theme'?:", "'fit':", "'focusNode':"]) expect(text, word).toContain(word);
+    const text = declarations;
+    for (const word of ['interface HTMLCornMapElement', '"corn-map": HTMLCornMapElement', 'interface CornMapCustomEvent<T>', '"cornSelect":', '"cornReady":', '"topology"?:', '"node"?:', '"theme"?:', '"fit":', '"focusNode":']) expect(text, word).toContain(word);
+    // standalone: nothing from @stencil/core, nothing from the sources the package does not publish
+    expect(text).not.toMatch(/@stencil\/core|from ['"]\.\.?\//);
     expect(fs.existsSync(path.join(types, 'index.d.ts'))).toBe(true);
     expect(fs.existsSync(path.join(types, 'corn-map.d.ts'))).toBe(true);
   });
 
   it('lists exactly what the component declares: every @Prop, @Event and @Method, nothing else', () => {
     const [map] = analyzeComponents().filter((c: { tagName: string }) => c.tagName === 'corn-map');
-    const text = typesFor([map])['components.d.ts'];
-    for (const p of map.properties) expect(text).toContain(`'${p.name}'`);
-    for (const e of map.events) expect(text).toContain(`'${e.name}'`);
-    for (const m of map.methods) expect(text).toContain(`'${m.name}'`);
+    const text = declarations;
+    for (const p of map.properties) expect(text).toContain(`"${p.name}"`);
+    for (const e of map.events) expect(text).toContain(`"${e.name}"`);
+    for (const m of map.methods) expect(text).toContain(`"${m.name}"`);
     expect(map.properties.map((p: { name: string }) => p.name).sort()).toEqual(['node', 'renderer', 'src', 'theme', 'topology', 'useTheme', 'view', 'words']);
     expect(map.events.map((e: { name: string }) => e.name).sort()).toEqual(['cornAuth', 'cornError', 'cornReady', 'cornSelect']);
     expect(map.methods.map((m: { name: string }) => m.name).sort()).toEqual(['fit', 'focusNode', 'refresh']);
@@ -123,8 +128,8 @@ describe('the type declarations (D11)', () => {
     expect(names(search.properties)).toEqual(['query']);
     expect(names(search.events)).toEqual(['cornSearch']);
     expect(names(search.methods)).toEqual(['focusField']);
-    const text = typesFor(analyzeComponents())['components.d.ts'];
-    for (const word of ["'corn-node-panel': HTMLCornNodePanelElement", "'corn-layers': HTMLCornLayersElement", "'corn-search': HTMLCornSearchElement", 'export interface CornSearchDetail', "'onCornSearch'?:", "'focusField':"]) expect(text, word).toContain(word);
+    const text = declarations;
+    for (const word of ['"corn-node-panel": HTMLCornNodePanelElement', '"corn-layers": HTMLCornLayersElement', '"corn-search": HTMLCornSearchElement', 'export interface CornSearchDetail', '"onCornSearch"?:', '"focusField":']) expect(text, word).toContain(word);
   });
 
   it('lists exactly what the review\'s three sections declare (nothing of their own: the proposal, `view`, `cornNavigate`, `cornDecision` and `cornAuth` are the scope\'s), and what the scope gained', () => {
@@ -137,8 +142,8 @@ describe('the type declarations (D11)', () => {
     const scope = by('corn-scope');
     expect(names(scope.properties)).toEqual(['config', 'proposal', 'source', 'src', 'strings', 'theme', 'topology', 'useTheme', 'view']);
     expect(names(scope.events)).toEqual(['cornAuth', 'cornDecision', 'cornError', 'cornNavigate', 'cornReady']);
-    const text = typesFor(analyzeComponents())['components.d.ts'];
-    for (const word of ["'corn-proposal': HTMLCornProposalElement", "'corn-changes': HTMLCornChangesElement", "'corn-decision': HTMLCornDecisionElement", 'export interface CornScopeAuthDetail', "during: 'load' | 'proposal' | 'facts' | 'review' | 'send' | 'landing'", "'second-section'"]) expect(text, word).toContain(word);
+    const text = declarations;
+    for (const word of ['"corn-proposal": HTMLCornProposalElement', '"corn-changes": HTMLCornChangesElement', '"corn-decision": HTMLCornDecisionElement', 'export interface CornScopeAuthDetail', "during: 'load' | 'proposal' | 'facts' | 'review' | 'send' | 'landing'", "'second-section'"]) expect(text, word).toContain(word);
     // the detail of cornNavigate and cornDecision is the review's, written once for the two
     expect(text.match(/export interface CornNavigateDetail/g)).toHaveLength(1);
     expect(text.match(/export interface CornDecisionDetail/g)).toHaveLength(1);
@@ -160,7 +165,7 @@ describe('the type declarations (D11)', () => {
     expect(names(review.properties)).toEqual(['checker', 'config', 'node', 'proposal', 'source', 'src', 'strings', 'theme', 'topology', 'useTheme', 'view']);
     expect(names(review.events)).toEqual(['cornAuth', 'cornDecision', 'cornError', 'cornNavigate', 'cornReady', 'cornSelect']);
     expect(names(review.methods)).toEqual(['fit', 'focusNode', 'refresh']);
-    const text = typesFor([review])['components.d.ts'];
+    const text = declarations;
     // the types the details name come with them, one level down too (a decision's review record)
     for (const type of ['CornSelectDetail', 'CornNavigateDetail', 'CornDecisionDetail', 'CornReviewRecord', 'CornReviewAuthDetail', 'CornReviewErrorDetail']) expect(text, type).toContain(`export interface ${type}`);
   });

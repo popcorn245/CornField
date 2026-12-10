@@ -1,17 +1,16 @@
-// Type declarations for the tags, written here from StencilRS's own analyze() output, which carries each component's tag, properties (with types),
-// events and methods. StencilRS writes a components.d.ts since 0.3.0 (`dts`, StencilRS#54), but not one this package can ship yet: it imports the
-// types a component declares from the component's source, which is not published (StencilRS#226); it needs @stencil/core in the consumer's app
-// (StencilRS#227); and corn-review's `checker` comes out as `any` (StencilRS#228). Until those are fixed, this is how `HTMLCornMapElement`,
-// `HTMLElementTagNameMap['corn-map']` and a typed `CustomEvent` detail reach a consumer's editor.
+// Type declarations for the tags. StencilRS writes dist/types/components.d.ts itself during the Vite build (`dts: { standalone: true }` in
+// vite.lib.config.ts, since 0.9.0: self-contained, nothing imported from the unpublished sources or from @stencil/core). This adds what a package
+// needs around it: index.d.ts (the root export, with `version`) and one <tag>.d.ts per component, for the exports map.
 //
-//   writeTypes(outDir)   dist/types/components.d.ts, index.d.ts and one <name>.d.ts per component
+//   writeTypes(outDir)      dist/types/index.d.ts and one <tag>.d.ts per component, beside StencilRS's components.d.ts
+//   analyzeComponents()     each component's tag, properties, events and methods, from StencilRS's analyze() (the tests hold the public surface to it)
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { analyze } from '@popcorn245/stencilrs';
-import { PACKAGE } from './shared.mjs';
+import { PACKAGE, componentTags } from './shared.mjs';
 
+/** `corn-node-panel` → `CornNodePanel`: StencilRS names every declaration from the tag, as Stencil does */
 const pascal = (tag) => tag.split('-').map((p) => p[0].toUpperCase() + p.slice(1)).join('');
-const doc = (text, indent = '    ') => (text ? `${indent}/** ${text.replace(/\*\//g, '* /').replace(/\s+/g, ' ').trim()} */\n` : '');
 
 /** The analyzed components of src/components/<name>/<name>.tsx, in tag order */
 export function analyzeComponents() {
@@ -22,117 +21,31 @@ export function analyzeComponents() {
     const result = analyze(readFileSync(file, 'utf8'), file, { complexTypes: false, resolveImports: true });
     const errors = (result.diagnostics || []).filter((d) => d.level === 'error' || d.severity === 'error');
     if (errors.length) throw new Error(`${name}.tsx: ${errors.map((d) => d.messageText || d.message).join('; ')}`);
-    const source = readFileSync(file, 'utf8');
-    out.push(...result.components.map((c) => ({ ...c, localTypes: localTypes(c, source) })));
+    out.push(...result.components);
   }
   return out.sort((a, b) => (a.tagName < b.tagName ? -1 : 1));
 }
 
-/** The text of `export interface Name {…}` or `export type Name = …;` in a component's source */
-function declarationOf(source, name) {
-  const at = source.search(new RegExp(`^export (?:interface|type) ${name}\\b`, 'm'));
-  if (at < 0) throw new Error(`the type ${name} is used by a property, event or method but not exported from the component's source`);
-  const open = source.indexOf('{', at);
-  const semi = source.indexOf(';', at);
-  if (/^export type/.test(source.slice(at)) && (open < 0 || semi < open)) return source.slice(at, semi + 1);
-  let depth = 0;
-  for (let i = open; i < source.length; i++) {
-    if (source[i] === '{') depth++;
-    else if (source[i] === '}' && --depth === 0) return source.slice(at, i + 1 + (source[i + 1] === ';' ? 1 : 0));
-  }
-  throw new Error(`the type ${name} is never closed`);
-}
-
-/**
- * The types a component declares in its own file and names in a property, event or method: a consumer needs their declarations too. A type that one of
- * those declarations names in turn (`CornDecisionDetail` has a `CornReviewRecord`) comes with it.
- */
-function localTypes(c, source) {
-  const names = new Set();
-  for (const m of [...c.properties, ...c.events, ...c.methods]) {
-    const refs = (m.complexType && m.complexType.references) || {};
-    for (const [name, ref] of Object.entries(refs)) if (ref && ref.location === 'local') names.add(name);
-  }
-  const declared = [...source.matchAll(/^export (?:interface|type) (\w+)\b/gm)].map((m) => m[1]);
-  const texts = new Map();
-  const add = (name) => {
-    if (texts.has(name)) return;
-    const text = declarationOf(source, name);
-    texts.set(name, text);
-    for (const other of declared) if (other !== name && new RegExp(`\\b${other}\\b`).test(text)) add(other);
+/** The files around components.d.ts, by name */
+export function typesFor(tags = componentTags()) {
+  const cls = (tag) => pascal(tag);
+  const files = {
+    'index.d.ts': [
+      // `.js`: a consumer under moduleResolution node16/nodenext needs the extension (TypeScript maps it to components.d.ts); bundler takes it too
+      "export * from './components.js';",
+      '/** The version of cornfield these components were built from (the server reports the same number) */',
+      'export declare const version: string;',
+      ...tags.map((tag) => `export declare const ${cls(tag)}: { prototype: HTML${cls(tag)}Element; new (): HTML${cls(tag)}Element };`),
+      '',
+    ].join('\n'),
   };
-  for (const name of [...names].sort()) add(name);
-  return [...texts.keys()].sort().map((name) => texts.get(name));
-}
-
-/** A property's type as written in the source (the `original` text: resolved types print object literals as ''), with `undefined` when it is optional */
-function typeOf(p) {
-  const t = (p.complexType && p.complexType.original) || p.complexTypeOriginal || p.type || 'unknown';
-  return p.optional && !/\bundefined\b/.test(t) ? `${t} | undefined` : t;
-}
-
-export function typesFor(components) {
-  const cls = (c) => c.componentClassName;
-  const parts = ['// Generated by components/scripts/types.mjs from the components\' own declarations (StencilRS writes its own, not yet fit to publish: StencilRS#226, #227, #228). Do not edit.', ''];
-  // A type two components declare alike (CornAuthDetail, on corn-scope and on a corn-map alone) is written once
-  const written = new Set();
-  for (const c of components) for (const text of c.localTypes || []) if (!written.has(text)) { written.add(text); parts.push(text, ''); }
-  parts.push('export namespace Components {');
-  for (const c of components) {
-    parts.push(`  interface ${cls(c)} {`);
-    for (const p of c.properties) parts.push(`${doc(p.docs && p.docs.text)}    '${p.name}'${p.optional ? '?' : ''}: ${typeOf(p)};`);
-    for (const m of c.methods) parts.push(`${doc(m.docs && m.docs.text)}    '${m.name}': ${m.complexType.signature};`);
-    parts.push('  }');
-  }
-  parts.push('}', '');
-  for (const c of components) {
-    parts.push(`export interface ${cls(c)}CustomEvent<T> extends CustomEvent<T> {`, '  detail: T;', `  target: HTML${cls(c)}Element;`, '}', '');
-  }
-  // For a JSX consumer (React, Preact, Stencil): the tags as intrinsic elements, with the properties optional and an `on<Event>` per event.
-  // Nothing global: a consumer merges `LocalJSX.IntrinsicElements` into its framework's own JSX namespace (docs/embedding.md shows how).
-  parts.push('export namespace LocalJSX {');
-  for (const c of components) {
-    parts.push(`  interface ${cls(c)} {`);
-    for (const p of c.properties) parts.push(`    '${p.name}'?: ${typeOf(p)};`);
-    for (const e of c.events) parts.push(`    'on${e.name[0].toUpperCase()}${e.name.slice(1)}'?: (event: ${cls(c)}CustomEvent<${(e.complexType && e.complexType.original) || 'unknown'}>) => void;`);
-    parts.push('  }');
-  }
-  parts.push('  interface IntrinsicElements {');
-  for (const c of components) parts.push(`    '${c.tagName}': LocalJSX.${cls(c)} & { [attribute: string]: unknown };`);
-  parts.push('  }', '}', '');
-  parts.push('declare global {');
-  for (const c of components) {
-    const N = cls(c);
-    parts.push(`  /** What \`<${c.tagName}>\` sends: the event's name and the type of its \`detail\` */`, `  interface HTML${N}ElementEventMap {`);
-    for (const e of c.events) parts.push(`${doc(e.docs && e.docs.text, '    ')}    '${e.name}': ${(e.complexType && e.complexType.original) || 'unknown'};`);
-    parts.push('  }');
-    const listen = (verb, opts) => [
-      `    ${verb}EventListener<K extends keyof HTML${N}ElementEventMap>(type: K, listener: (this: HTML${N}Element, ev: ${N}CustomEvent<HTML${N}ElementEventMap[K]>) => any, options?: ${opts}): void;`,
-      `    ${verb}EventListener<K extends keyof HTMLElementEventMap>(type: K, listener: (this: HTML${N}Element, ev: HTMLElementEventMap[K]) => any, options?: ${opts}): void;`,
-      `    ${verb}EventListener(type: string, listener: EventListenerOrEventListenerObject, options?: ${opts}): void;`,
-    ];
-    parts.push(`${doc(c.docs && c.docs.text, '  ')}  interface HTML${N}Element extends Components.${N}, HTMLElement {`, ...listen('add', 'boolean | AddEventListenerOptions'), ...listen('remove', 'boolean | EventListenerOptions'), '  }');
-    parts.push(`  var HTML${N}Element: { prototype: HTML${N}Element; new (): HTML${N}Element };`, '');
-  }
-  parts.push('  interface HTMLElementTagNameMap {');
-  for (const c of components) parts.push(`    '${c.tagName}': HTML${cls(c)}Element;`);
-  parts.push('  }', '}', '');
-  const index = [
-    // `.js`: a consumer under moduleResolution node16/nodenext needs the extension (TypeScript maps it to components.d.ts); bundler takes it too
-    "export * from './components.js';",
-    '/** The version of cornfield these components were built from (the server reports the same number) */',
-    'export declare const version: string;',
-    ...components.map((c) => `export declare const ${cls(c)}: { prototype: HTML${cls(c)}Element; new (): HTML${cls(c)}Element };`),
-    '',
-  ].join('\n');
-  const files = { 'components.d.ts': `${parts.join('\n')}\n`, 'index.d.ts': index };
-  for (const c of components) files[`${c.tagName}.d.ts`] = `export * from './components.js';\nexport declare const ${cls(c)}: { prototype: HTML${cls(c)}Element; new (): HTML${cls(c)}Element };\n`;
+  for (const tag of tags) files[`${tag}.d.ts`] = `export * from './components.js';\nexport declare const ${cls(tag)}: { prototype: HTML${cls(tag)}Element; new (): HTML${cls(tag)}Element };\n`;
   return files;
 }
 
 export function writeTypes(outDir) {
-  const files = typesFor(analyzeComponents());
+  const files = typesFor();
   mkdirSync(outDir, { recursive: true });
   for (const [name, text] of Object.entries(files)) writeFileSync(join(outDir, name), text);
-  return Object.keys(files);
+  return ['components.d.ts', ...Object.keys(files)];
 }
