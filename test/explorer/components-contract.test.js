@@ -252,6 +252,6 @@ describe('the root package takes nothing from the components (D1)', () => {
     expect(fs.existsSync(path.join(CORNFIELD, 'components', 'package-lock.json'))).toBe(true);
     for (const [name, version] of Object.entries({ ...own.devDependencies, ...own.dependencies })) expect(version, name).toMatch(/^\d+\.\d+\.\d+(-[\w.]+)?$/); // exact, as the StencilRS starter pins them
     expect(own.devDependencies['@popcorn245/stencilrs']).toBeTruthy();
-    expect(own.devDependencies['@stencil/core']).toBe('5.0.0-rc.19'); // the peer StencilRS pins
+    expect(own.devDependencies['@stencil/core']).toBe('5.0.0-rc.21'); // the peer StencilRS pins
   });
 });

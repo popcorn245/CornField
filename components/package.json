@@ -84,12 +84,12 @@
     "prepublishOnly": "node scripts/release-guard.mjs"
   },
   "devDependencies": {
-    "@popcorn245/stencilrs": "0.8.0",
-    "@stencil/core": "5.0.0-rc.19",
-    "@stencil/unplugin": "5.0.0-rc.19",
+    "@popcorn245/stencilrs": "0.10.0",
+    "@stencil/core": "5.0.0-rc.21",
+    "@stencil/unplugin": "5.0.0-rc.21",
     "@vitest/browser-playwright": "5.0.4",
     "axe-core": "4.13.0",
-    "happy-dom": "21.0.1",
+    "happy-dom": "21.0.4",
     "playwright": "1.64.1",
     "typescript": "6.0.3",
     "vite": "8.3.4",

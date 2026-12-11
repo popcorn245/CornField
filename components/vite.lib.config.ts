@@ -1,5 +1,5 @@
 // The package build: ES modules in dist/, one entry per component (dist/corn-map.js, which registers the tag) and one for all (dist/index.js),
-// sharing the runtime and the engine in chunks. Type declarations and tokens.css are written by scripts/build.mjs after this.
+// sharing the runtime and the engine in chunks. StencilRS writes types/components.d.ts (`dts` below); tokens.css and the rest of the declarations are written by scripts/build.mjs after this.
 import { readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { ChunkingContext } from 'rolldown';
@@ -81,7 +81,12 @@ for (const name of COMPONENTS) entries[name] = `src/components/${name}/${name}.t
 void componentTags; // (the tag list of tokens.css comes from the same folder)
 
 export default defineConfig({
-  plugins: [cornTokens(), stencilrs()],
+  plugins: [cornTokens(), stencilrs({
+    // Nothing server-renders these components (they are client-only shells on someone else's page): the runtime's hydration code goes (~3 kB gzip)
+    buildFlags: { hydrateClientSide: false },
+    // dist/types/components.d.ts, self-contained (no @stencil/core in the consumer's app); scripts/types.mjs writes index.d.ts and the per-tag files beside it
+    dts: { standalone: true, fileName: 'types/components.d.ts' },
+  })],
   define,
   build: {
     outDir: 'dist',

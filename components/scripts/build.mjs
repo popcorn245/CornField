@@ -1,4 +1,4 @@
-// The package build: the ES modules (Vite, StencilRS), then tokens.css, the type declarations, the file that says which cornfield they are and manifest.json, the list of files the server may serve.
+// The package build: the ES modules (Vite, StencilRS), then tokens.css, the type declarations around StencilRS's components.d.ts, the file that says which cornfield they are and manifest.json, the list of files the server may serve.
 //   node scripts/build.mjs
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
