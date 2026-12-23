@@ -428,7 +428,7 @@ export function rerunWhy(check, forgeName) {
 }
 
 /** How a merge method lands a pull request, in words */
-const HOW = { merge: 'A merge commit', squash: 'Squashed into one commit', rebase: 'Its commits rebased onto the base' };
+const HOW = { merge: 'A merge commit', squash: 'Squashed into one commit', rebase: 'Its commits rebased onto the base', 'fast-forward-only': 'The base moved forward to this very commit' };
 
 /**
  * What the confirm step shows of what will land: the pull request, the commit, where it goes, how (the config's

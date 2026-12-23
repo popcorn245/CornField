@@ -20,6 +20,9 @@
  *     (409). Before it, `readiness`: Forgejo says the pull request is `mergeable` (no conflicts). Its API does not say
  *     which checks branch protection requires, nor list a workflow that has not reported a status yet, so a commit
  *     whose slow job has not started can look green: branch protection's required checks are the backstop there. It answers nothing, so the merge commit is read back from the pull request.
+ *   - **Catching up.** `compare/<head>...<base>` says how far a pull request is behind, `POST …/pulls/<n>/update?style=rebase`
+ *     rebases it. Two heads are the same change when their commits' own diffs (`git/commits/<sha>.diff`) are equal: the pull
+ *     request's diff is not read, since Forgejo refreshes that one a moment after the head moves.
  *   - **Files.** `raw/<path>?ref=`; a folder or a missing file is null.
  *   - **Tags and releases.** `tags` and `tags/<name>` (the commit carries the time); a release is created with `draft: true`,
  *     which Forgejo keeps as a draft until it is published on the instance.
@@ -118,6 +121,22 @@ function fromPermissions(p) {
 const LEVELS = { owner: 'admin', admin: 'admin', write: 'write', read: 'read' };
 
 /**
+ * What a commit's diff changes, without what a rebase moves: the line numbers, and the blob ids of text files. All else counts
+ * (context lines, modes, renames, line endings, a binary file's new id), so two that are equal are the same change.
+ * @param {string} diff
+ */
+export function changeOfDiff(diff) {
+  return diff.split(/^(?=diff --git )/m).map((part) => {
+    const binary = /^(Binary files |GIT binary patch)/m.test(part);
+    return part.split('\n').map((l) => {
+      if (l.startsWith('@@ ')) return '@@';
+      const index = /^index \w+\.\.(\w+)(.*)$/.exec(l);
+      return index ? `index ${binary ? index[1] : ''}${index[2]}` : l;
+    }).join('\n');
+  }).join('');
+}
+
+/**
  * The Forgejo adapter for one repo and one user's token.
  * @param {{ url?: string, repo: string }} forge the config's `forge`
  * @param {{ token?: string | null, fetch?: typeof fetch, apiUrl?: string, timeoutMs?: number }} [opts]
@@ -156,6 +175,23 @@ export function createForgejoForge(forge, { token = null, fetch, apiUrl, timeout
     const { body } = await client.request('POST', `repos/${repo}/labels`, { body: { name, color: '#ededed' }, what: `the label ${name} in ${forge.repo}` });
     return { id: body.id, made: true };
   }
+
+  /** What each commit on `head` and not on `base` changes, in order; null when it cannot be told (a merge or empty commit, a commit gone) */
+  async function changeOf(base, head) {
+    const { status, body } = await client.request('GET', `repos/${repo}/compare/${enc(base)}...${enc(head)}`, { what: `${base}...${head.slice(0, 7)}`, allow: [404] });
+    if (status === 404 || !Array.isArray(body?.commits) || !body.commits.length || body.commits.length !== body.total_commits) return null;
+    // A rebase drops a merge commit with whatever was settled in it
+    if (body.commits.some((c) => !Array.isArray(c.parents) || c.parents.length !== 1)) return null;
+    const out = [];
+    for (const c of body.commits) {
+      const { body: diff } = await client.request('GET', `repos/${repo}/git/commits/${enc(c.sha)}.diff`, { what: `commit ${String(c.sha).slice(0, 7)}`, raw: true });
+      const change = changeOfDiff(String(diff ?? ''));
+      if (!change) return null;
+      out.push(change);
+    }
+    return out;
+  }
+  const baseOf = async (n) => (await client.request('GET', `repos/${repo}/pulls/${n}`, { what: pullWhat(n) })).body.base.ref;
 
   return {
     me,
@@ -299,6 +335,30 @@ export function createForgejoForge(forge, { token = null, fetch, apiUrl, timeout
       const { body: p } = await client.request('GET', `repos/${repo}/pulls/${n}`, { what: pullWhat(n) });
       if (p.mergeable === false) return { ready: false, why: 'Forgejo says it cannot be merged (conflicts with its base, or branch protection)' };
       return { ready: true };
+    },
+
+    async catchUp(n, sha) {
+      const refused = (why) => new ForgeError(`Pull request #${n} is behind its base and ${why}.`, { code: 'conflict', forge: NAME });
+      const base = await baseOf(n);
+      const { body: c } = await client.request('GET', `repos/${repo}/compare/${enc(sha)}...${enc(base)}`, { what: `how far #${n} is behind ${base}` });
+      if (typeof c?.total_commits !== 'number') throw new ForgeError(`Forgejo did not say how far #${n} is behind ${base}.`, { code: 'unavailable', forge: NAME });
+      if (c.total_commits === 0) return false;
+      if (!(await changeOf(base, sha))) throw refused('has a commit that cannot be compared across a rebase (a merge commit or an empty one)');
+      try {
+        await client.request('POST', `repos/${repo}/pulls/${n}/update?style=rebase`, { what: pullWhat(n) });
+      } catch (err) {
+        if (err instanceof ForgeError && err.code === 'conflict') throw refused('does not rebase onto it cleanly');
+        throw err;
+      }
+      return true;
+    },
+
+    async sameChange(n, from, to) {
+      const base = await baseOf(n);
+      const before = await changeOf(base, from);
+      if (!before) return false;
+      const after = await changeOf(base, to);
+      return !!after && after.length === before.length && after.every((c, i) => c === before[i]);
     },
 
     async mergeAt(n, { sha, method }) {
