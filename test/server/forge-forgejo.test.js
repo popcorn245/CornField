@@ -209,6 +209,53 @@ describe('the Forgejo adapter', () => {
     expect(reads).toBe(3);
   });
 
+  // A pull request behind main: its head is 'aaaaaaa' until the rebase makes it 'bbbbbbb'
+  const behind = (over = {}) => {
+    let head = 'aaaaaaa';
+    const R = '/repos/owner/name';
+    const diff = (at, line) => ({ body: `diff --git a/x b/x\nindex 1..2 100644\n--- a/x\n+++ b/x\n@@ -${at} +${at} @@\n near ${at}\n+${line}\n` });
+    return {
+      [`GET ${R}/pulls/12`]: () => ({ body: { number: 12, state: 'open', head: { sha: head }, base: { ref: 'main' } } }),
+      [`GET ${R}/compare/aaaaaaa...main`]: { body: { total_commits: 3, commits: [] } },
+      [`GET ${R}/compare/main...aaaaaaa`]: { body: { total_commits: 1, commits: [{ sha: 'c1' }] } },
+      [`GET ${R}/compare/main...bbbbbbb`]: { body: { total_commits: 1, commits: [{ sha: 'c2' }] } },
+      [`GET ${R}/git/commits/c1.diff`]: diff(1, 'same'),
+      [`GET ${R}/git/commits/c2.diff`]: diff(9, 'same'),
+      [`POST ${R}/pulls/12/update?style=rebase`]: () => { head = 'bbbbbbb'; return { status: 200 }; },
+      ...over,
+    };
+  };
+
+  it('catches up a pull request behind its base, and answers its new head when the change is the same', async () => {
+    const forge = await forgeOn(behind());
+    expect(await forge.catchUp(12, 'aaaaaaa')).toEqual({ sha: 'bbbbbbb' });
+  });
+
+  it('leaves alone one that is not behind, has a merge commit, or was pushed to', async () => {
+    const R = '/repos/owner/name';
+    const posts = () => fake.requests.filter((r) => r.method === 'POST');
+    let forge = await forgeOn(behind({ [`GET ${R}/compare/aaaaaaa...main`]: { body: { total_commits: 0, commits: [] } } }));
+    expect(await forge.catchUp(12, 'aaaaaaa')).toBeNull();
+    expect(posts()).toEqual([]);
+    await fake.close();
+    forge = await forgeOn(behind({ [`GET ${R}/git/commits/c1.diff`]: { body: '' } }));
+    expect((await forgeError(() => forge.catchUp(12, 'aaaaaaa'), 'conflict')).message).toContain('cannot be compared across a rebase');
+    expect(posts()).toEqual([]);
+    await fake.close();
+    forge = await forgeOn(behind({ [`GET ${R}/pulls/12`]: { body: { number: 12, state: 'open', head: { sha: 'ccccccc' }, base: { ref: 'main' } } } }));
+    expect((await forgeError(() => forge.catchUp(12, 'aaaaaaa'), 'conflict')).message).toContain('was pushed to meanwhile');
+    expect(posts()).toEqual([]);
+  });
+
+  it('refuses a rebase that conflicts, or that changed what the pull request adds', async () => {
+    const R = '/repos/owner/name';
+    let forge = await forgeOn(behind({ [`POST ${R}/pulls/12/update?style=rebase`]: { status: 409, body: { message: 'merge conflict' } } }));
+    expect((await forgeError(() => forge.catchUp(12, 'aaaaaaa'), 'conflict')).message).toContain('does not rebase onto it cleanly');
+    await fake.close();
+    forge = await forgeOn(behind({ [`GET ${R}/git/commits/c2.diff`]: { body: 'diff --git a/x b/x\n+other\n' } }));
+    expect((await forgeError(() => forge.catchUp(12, 'aaaaaaa'), 'conflict')).message).toContain('changed what it adds or removes');
+  });
+
   it('sends the merge methods under Forgejo\'s names, and never a force', async () => {
     const forge = await forgeOn({
       'GET /repos/owner/name/pulls/12': { body: { number: 12, state: 'open', draft: false, head: { sha: 'abc' } } },

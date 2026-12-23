@@ -26,6 +26,10 @@
  *                                     maintainer at its current SHA-256, `allApproved`). Found at `start`, no landing begins
  *                                     and it says so: a `waiting` audit row, a log line, one comment naming them, and the
  *                                     line above Approve (`waiting`, #301); found at a later look, it waits saying nothing
+ *   behind its base                   rebased onto it (`forge.mergeMethod: 'rebase'` only, where the forge can: Forgejo), and the
+ *                                     approval stands for the new head when the rebase changed nothing the PR adds or removes;
+ *                                     then it waits for that head's checks. A forge that rebases as it merges would otherwise
+ *                                     land commits no check ran on, and one that refuses a PR behind its base would land nothing
  *   green, not a draft, mergeable     lands, pinned to the approved sha
  *   the time is up                    left open: timed out
  *
@@ -181,6 +185,24 @@ export function createLander({ config, where, auth, hooks = null, now = Date.now
     }
   }
 
+  /**
+   * Rebases an approved PR that is behind its base, and moves the landing to the new head. True when it did: the look ends there,
+   * and the next one reads the new head's checks and its proposals again.
+   */
+  async function caughtUp(job, forge) {
+    if (mergeMethodOf(config) !== 'rebase') return false;
+    const next = await forge.catchUp(job.pull, job.sha);
+    if (!next) return false;
+    // Cancelled, or approved again, while the forge rebased: that landing is over
+    if (job.over) return true;
+    const from = job.sha;
+    const to = next.sha.toLowerCase();
+    (await auth.store()).prepare("UPDATE landings SET sha = ? WHERE repo = ? AND pull = ? AND sha = ? AND state = 'pending'").run(to, repo, job.pull, from);
+    job.sha = to;
+    await audit(job, { state: 'pending', from }, null, { state: 'pending', why: 'rebased onto its base, waiting for the checks' });
+    return true;
+  }
+
   /** One look at the PR. Resolves when it has ended the landing or decided to wait. */
   async function look(job) {
     if (job.over) return;
@@ -217,12 +239,26 @@ export function createLander({ config, where, auth, hooks = null, now = Date.now
       // Every proposal of the PR approved as it is now, not only the one that started this: else it waits, saying nothing
       if (!(await allApproved(forge, pull))) return;
       const method = mergeMethodOf(config);
+      if (job.over || closed) return;
+      try {
+        if (await caughtUp(job, forge)) return;
+      } catch (err) {
+        return await merging(job, forge, err);
+      }
       // Stopped (cancelled, approved again, or the server shutting down) while the forge was being asked: nothing more is done
       if (job.over || closed) return;
       let landed;
       try {
         landed = await landPull({ forge, config, where, hooks, auth }, job.pull, job.sha, me.login);
       } catch (err) {
+        // The base moved between the look and the merge: rebased again, not left open
+        if (err instanceof ForgeError && err.code === 'conflict') {
+          try {
+            if (await caughtUp(job, forge)) return;
+          } catch (again) {
+            return await merging(job, forge, again);
+          }
+        }
         return await merging(job, forge, err);
       }
       job.over = true;
