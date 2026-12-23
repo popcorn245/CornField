@@ -1,0 +1,250 @@
+{
+  "version": 1,
+  "spec": "0018",
+  "title": "One dock",
+  "summary": "The top bar goes. One dock at the bottom holds the views, Layers, Search and the account; one capsule holds zoom and Fit; one palette goes anywhere; and a proposal is reviewed in one strip and one panel on the right. Work keeps its Inbox.",
+  "nodes": {
+    "add": [
+      {
+        "id": "core-explorer-pieces-zoom",
+        "label": "zoom.js",
+        "type": "core",
+        "parent": "pkg-explorer",
+        "file": "explorer/pieces/zoom.js",
+        "desc": "The zoom capsule: out, the zoom as a percentage, in, and Fit, at the top right of the free map (spec 0018 D1)."
+      },
+      {
+        "id": "core-explorer-pieces-view-dock",
+        "label": "view-dock.js",
+        "type": "core",
+        "parent": "pkg-explorer",
+        "file": "explorer/pieces/view-dock.js",
+        "desc": "The dock at the bottom of the page: the views, Layers, Search and the account, and four items on a phone (spec 0018 D2)."
+      },
+      {
+        "id": "core-explorer-palette-model",
+        "label": "palette-model.js",
+        "type": "core",
+        "parent": "pkg-explorer",
+        "file": "explorer/palette-model.js",
+        "desc": "What the palette finds and in what order, the pure half: nodes, work, words, views and the actions that write nothing (spec 0018 D4)."
+      },
+      {
+        "id": "core-explorer-pieces-palette",
+        "label": "palette.js",
+        "type": "core",
+        "parent": "pkg-explorer",
+        "file": "explorer/pieces/palette.js",
+        "desc": "The palette in the page: one field, one list, the keyboard, and the strip that steps through matches on the map (spec 0018 D4)."
+      },
+      {
+        "id": "core-explorer-pieces-inspector",
+        "label": "inspector.js",
+        "type": "core",
+        "parent": "pkg-explorer",
+        "file": "explorer/pieces/inspector.js",
+        "desc": "The one panel on the right while a proposal is open: Review, Words and Node, as tabs (spec 0018 D6)."
+      }
+    ],
+    "change": [
+      {
+        "id": "core-explorer-page",
+        "set": {
+          "desc": "cornfield's own page: the shell that mounts the engine in the document, with the dock, the zoom capsule and the palette in place of a header."
+        },
+        "why": "the top bar goes"
+      },
+      {
+        "id": "core-explorer-work-view",
+        "set": {
+          "desc": "The Work view in cornfield's page: the Inbox it opens on and the Graph of lanes, with their switch and controls in the view itself."
+        },
+        "why": "there is no header to hold a view's controls"
+      },
+      {
+        "id": "core-explorer-pieces-inbox",
+        "set": {
+          "desc": "The Work inbox in cornfield's page: the queue with its head (the switch, the runner's line, Run, the filter), what is around the picked item, and the phone's list."
+        },
+        "why": "the queue takes the controls the header held, and takes turns with the detail when narrow"
+      },
+      {
+        "id": "core-explorer-pieces-proposal",
+        "set": {
+          "desc": "The proposal's strip as a piece (corn-proposal): the open proposal's title and copy under review, Before / Diff / After with the counts beside them, Edit, Play and close."
+        },
+        "why": "the comparison and its counts read as one control"
+      },
+      {
+        "id": "core-explorer-pieces-changes",
+        "set": {
+          "desc": "The review tab as a piece (corn-changes), with the scenario player and its checks: the scenarios, what the proposal changes, and the decision at its foot."
+        },
+        "why": "the review docks on the right, in the one panel"
+      },
+      {
+        "id": "core-core-contrast",
+        "set": {
+          "desc": "The contrast check of a theme's tokens, with changed and removed as text among the pairs."
+        },
+        "why": "the counts are coloured text, which must read at 4.5:1"
+      }
+    ],
+    "remove": [
+      {
+        "id": "core-explorer-header-fit",
+        "why": "it fitted the header; the dock measures its own room"
+      }
+    ]
+  },
+  "edges": {
+    "add": [
+      {
+        "from": "core-explorer-page",
+        "to": "core-explorer-pieces-zoom",
+        "label": "imports"
+      },
+      {
+        "from": "core-explorer-page",
+        "to": "core-explorer-pieces-view-dock",
+        "label": "imports"
+      },
+      {
+        "from": "core-explorer-page",
+        "to": "core-explorer-pieces-palette",
+        "label": "imports"
+      },
+      {
+        "from": "core-explorer-page",
+        "to": "core-explorer-pieces-inspector",
+        "label": "imports"
+      },
+      {
+        "from": "core-explorer-pieces-palette",
+        "to": "core-explorer-palette-model",
+        "label": "imports"
+      },
+      {
+        "from": "core-explorer-palette-model",
+        "to": "core-explorer-search-model",
+        "label": "imports"
+      },
+      {
+        "from": "core-explorer-pieces-inspector",
+        "to": "core-explorer-pieces-changes",
+        "label": "imports"
+      },
+      {
+        "from": "core-explorer-pieces-inspector",
+        "to": "core-explorer-pieces-node-panel",
+        "label": "imports"
+      },
+      {
+        "from": "core-explorer-pieces-inspector",
+        "to": "core-explorer-pieces-dictionary",
+        "label": "imports"
+      }
+    ],
+    "remove": [
+      {
+        "from": "core-explorer-page",
+        "to": "core-explorer-header-fit",
+        "why": "the module goes"
+      }
+    ]
+  },
+  "mockups": [
+    {
+      "node": "core-explorer-pieces-view-dock",
+      "path": "0018-one-dock/work.webp",
+      "title": "Work at 1440 px: the queue, the picked spec with what surrounds it, its detail, and the dock under the free map"
+    },
+    {
+      "node": "core-explorer-pieces-view-dock",
+      "path": "0018-one-dock/work-retro.webp",
+      "title": "The same view in the retro test theme by day: only the tokens differ"
+    },
+    {
+      "node": "core-explorer-pieces-view-dock",
+      "path": "0018-one-dock/layers.webp",
+      "title": "Layers open upward from the dock and scroll inside"
+    },
+    {
+      "node": "core-explorer-pieces-inbox",
+      "path": "0018-one-dock/work-768.webp",
+      "title": "Work at 768 px: the queue and the detail take turns"
+    },
+    {
+      "node": "core-explorer-pieces-inbox",
+      "path": "0018-one-dock/phone-work.webp",
+      "title": "Work on a phone: the queue takes the width, and the dock has four items"
+    },
+    {
+      "node": "core-explorer-pieces-palette",
+      "path": "0018-one-dock/palette.webp",
+      "title": "The palette: nodes, work and words in one list, each row saying where it leads"
+    },
+    {
+      "node": "core-explorer-pieces-inspector",
+      "path": "0018-one-dock/review.webp",
+      "title": "A review at 1440 px: the strip with the counts, the zoom capsule, and one panel on the right"
+    },
+    {
+      "node": "core-explorer-pieces-inspector",
+      "path": "0018-one-dock/phone-review.webp",
+      "title": "A review on a phone: one sheet, and the map keeps 35% of the screen"
+    }
+  ],
+  "scenarios": [
+    {
+      "id": "triage-from-the-dock",
+      "title": "The maintainer goes from Work to a decision",
+      "actor": "maintainer",
+      "steps": [
+        {
+          "node": "core-explorer-pieces-view-dock",
+          "text": "Work says 3 in the dock. One press opens it."
+        },
+        {
+          "node": "core-explorer-pieces-inbox",
+          "text": "The oldest thing waiting is picked, with what surrounds it beside the queue."
+        },
+        {
+          "node": "core-explorer-pieces-proposal",
+          "text": "Review on Map opens the strip: Before, Diff, After, and how much changes."
+        },
+        {
+          "node": "core-explorer-pieces-inspector",
+          "text": "The scenarios and the changes are on the right, on one tab, with the decision at its foot."
+        },
+        {
+          "node": "core-explorer-pieces-decision",
+          "text": "The line says what Approve will do. Approve holds for 5 seconds, as today."
+        }
+      ]
+    },
+    {
+      "id": "go-anywhere",
+      "title": "A reader finds a module without knowing where it is",
+      "actor": "reader",
+      "steps": [
+        {
+          "node": "core-explorer-pieces-palette",
+          "text": "⌘K, or /, opens one field."
+        },
+        {
+          "node": "core-explorer-palette-model",
+          "text": "Nodes, work, words and views that match, grouped. No action that writes is among them."
+        },
+        {
+          "node": "core-explorer-search-model",
+          "text": "Nodes are matched and ordered as the search does today."
+        },
+        {
+          "node": "core-explorer-pieces-zoom",
+          "text": "The map flies to the match. Fit brings the whole map back."
+        }
+      ]
+    }
+  ]
+}
