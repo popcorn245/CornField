@@ -84,7 +84,7 @@
     "prepublishOnly": "node scripts/release-guard.mjs"
   },
   "devDependencies": {
-    "@popcorn245/stencilrs": "0.10.0",
+    "@popcorn245/stencilrs": "0.13.0",
     "@stencil/core": "5.0.0-rc.21",
     "@stencil/unplugin": "5.0.0-rc.21",
     "@vitest/browser-playwright": "5.0.4",
