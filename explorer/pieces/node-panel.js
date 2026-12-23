@@ -492,17 +492,23 @@ export function mount(root, inst, options = {}) {
     lead.textContent = node.desc || '';
     lead.hidden = !node.desc;
 
-    const facts = `${node.file ? section('File', [code(node.file)]) : ''}${flowSummary(inst, node)}${sections.dataSummary(node)}`;
-    const live = inst.ask('live:section', node) || '';
-    metaList.innerHTML = `<div id="drawer-words">${inst.ask('words:section', node) || ''}</div>${linesHtml(node)}${facts ? `<div class="hx-facts">${facts}</div>` : ''}
+    // The Work view (spec 0012 D5): a piece of work is shown by the page's own answer (work-view.js), so the map's sections are not made for it; a node of code in it keeps its own
+    // sections, with the work touching it first
+    const work = inst.ask('work:panel', node);
+    const isWork = !!(work && work.replace);
+    if (!isWork) {
+      const facts = `${node.file ? section('File', [code(node.file)]) : ''}${flowSummary(inst, node)}${sections.dataSummary(node)}`;
+      const live = inst.ask('live:section', node) || '';
+      metaList.innerHTML = `<div id="drawer-words">${inst.ask('words:section', node) || ''}</div>${linesHtml(node)}${facts ? `<div class="hx-facts">${facts}</div>` : ''}
     <div id="drawer-live">${live}</div>
     ${nodeMockupsHtml(state, node.id)}
     <div id="drawer-threads">${sections.threadsSection(node)}</div>
     <div id="drawer-history">${inst.ask('history:section', node) || ''}</div>
     ${sections.diffSection(node)}`;
-    addParts(metaList);
+      addParts(metaList);
+    }
     inst.emit('threads:ensure'); // the Work list reads the threads once, for "Mentioned in"
-    inst.emit('live:hydrate', own('drawer-live'));
+    if (!isWork) inst.emit('live:hydrate', own('drawer-live'));
 
     // The actions: Open file (the node's file on the forge) is the primary one; with an address too, Open route is the quiet one.
     // The proposal's head branch is not known here (the proposals list does not carry it): the file is at the default branch.
@@ -519,11 +525,9 @@ export function mount(root, inst, options = {}) {
     openBtn.textContent = `${t(inst, 'openRoute')} ↗`;
     fileBtn.textContent = `${t(inst, 'openFile')} ↗`;
     own('drawer-run-btn').hidden = !(state.proposalSlug && inst.ask('forge:can-start'));
-    // The Work view (spec 0012 D5): a piece of work is shown by the page's own answer (work-view.js); a node of code in it keeps its own sections, with the work touching it first
-    const work = inst.ask('work:panel', node);
-    own('drawer-copy-btn').hidden = !!(work && work.replace); // a piece of work is no spec to copy: its JSON is the forge's, not the map's
+    own('drawer-copy-btn').hidden = isWork; // a piece of work is no spec to copy: its JSON is the forge's, not the map's
     workShown = { node: null, html: '', els: [] }; // the markup above replaced what was there
-    if (work && work.replace) {
+    if (isWork) {
       title.textContent = work.title;
       title.classList.remove('hx-mono');
       own('drawer-badge').textContent = work.badge;
@@ -538,7 +542,7 @@ export function mount(root, inst, options = {}) {
     } else putWork(node, work ? work.html : '');
     applySections(inst, metaList, kindShown()); // each section as it was left for this kind of node (spec 0015 D4)
     // The foot holds a node of code's actions; a piece of work's are its action bar, at the top
-    own('drawer-copy-btn').closest('.hx-drawer-foot').hidden = !!(work && work.replace);
+    own('drawer-copy-btn').closest('.hx-drawer-foot').hidden = isWork;
     setBack(node);
 
     drawer.classList.add('drawer-open');

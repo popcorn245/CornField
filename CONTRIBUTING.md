@@ -34,6 +34,7 @@ Bug fixes and docs that change no architecture skip step 2.
 ```sh
 npm ci
 npm test                                   # vitest
+npm run bench                              # the page's load and the Work view against a busy repo with a slow forge, in milliseconds (test/bench/work.mjs)
 node cli/cornfield.js serve                # cornfield's own map on http://127.0.0.1:3350
 node cli/cornfield.js serve --repo test/fixtures/sample --port 3351   # the sample repo: house, cloud, a proposal
 ```

@@ -39,7 +39,7 @@ import { signInUrl } from './engine/source.js';
 import { mapStyleOf, workToken, workEdgeToken } from './engine/map-style.js';
 import { t } from './engine/strings.js';
 import { mount as mountStatus } from './pieces/status.js';
-import { fitGraphToViewport, fitPadding, onPaint, render } from './render.js';
+import { fitGraphToViewport, fitPadding, onPaint, pageMap, render } from './render.js';
 import { isPhone } from './sheets.js';
 import { WORK_KINDS, WORK_THEMES, WORK_EDGES } from '../core/schema.js';
 import { workButtonName } from './waiting-model.js';
@@ -67,6 +67,7 @@ let inbox = null; // the Work inbox over the stage (pieces/inbox.js, spec 0016)
 let timer = 0;
 let seq = 0; // the answer that is waited for: an older one is dropped
 let wasOn = false;
+let listening = []; // how to stop hearing the page's events
 
 const inst = () => pageInstance();
 
@@ -93,18 +94,20 @@ export function initWorkView(opts = {}) {
     const i = inst();
     document.addEventListener('click', onClick);
     document.addEventListener('keydown', onKey, true); // before the map's own keys: in this view N and P step through the lanes, and an arrow goes to the nearest node that way
-    i.on('view', syncWork);
-    i.on('layers', () => { refilter(); syncBadges(); });
-    i.on('node:words', (node) => { const items = on() ? null : badgesOf(node); return items ? `, ${badgeWords(items)}` : undefined; }); // the keyboard's landing on a badged node says its work
-    i.on('work:open', ({ id }) => openWork({ select: id }));
-    i.on('search:more', () => (work().status === 'ok' && !on() ? work().nodes.filter((n) => n.work) : null));
-    i.on('work:waiting', ({ total }) => paintBadge(total));
-    i.on('work:available', ({ on: available }) => { paintList(available); i.emit('layers:redraw'); syncBadges(); });
-    i.on('work:panel', (node) => panelFor(node));
-    i.on('work:pick', (ref) => pickRef(ref));
-    i.on('selection', onSelection);
-    i.on('select', onTap);
-    mapStyleOf(i).onChange(() => { paintEdgeColors(); if (on()) { state.workRows = layerRowsOf(work().nodes).map(themed); i.emit('layers:redraw'); i.touchScene(); render(); } });
+    listening = [
+      i.on('view', syncWork),
+      i.on('layers', () => { refilter(); syncBadges(); }),
+      i.on('node:words', (node) => { const items = on() ? null : badgesOf(node); return items ? `, ${badgeWords(items)}` : undefined; }), // the keyboard's landing on a badged node says its work
+      i.on('work:open', ({ id }) => openWork({ select: id })),
+      i.on('search:more', () => (work().status === 'ok' && !on() ? work().nodes.filter((n) => n.work) : null)),
+      i.on('work:waiting', ({ total }) => paintBadge(total)),
+      i.on('work:available', ({ on: available }) => { paintList(available); i.emit('layers:redraw'); syncBadges(); }),
+      i.on('work:panel', (node) => panelFor(node)),
+      i.on('work:pick', (ref) => pickRef(ref)),
+      i.on('selection', onSelection),
+      i.on('select', onTap),
+      mapStyleOf(i).onChange(() => { paintEdgeColors(); if (on()) { state.workRows = layerRowsOf(work().nodes).map(themed); i.emit('layers:redraw'); i.touchScene(); render(); } }),
+    ];
   }
   state.workRow = () => (offered && inst().ask('work:on') ? badgeRowOf(work(), badgeColor('pull')) : null); // the Layers menu's row under Overlays (engine/layers.js `layerRows`)
   syncWork();
@@ -191,6 +194,7 @@ function mount() {
     showOnMap: (id) => showOnMap(id),
     toGraph: () => setAs('graph'),
     refresh: () => paintInbox(),
+    warm: (id) => { const node = work().nodes.find((n) => n.id === id); if (node && node.item) inst().emit('work:warm', node.item); },
   });
   paintList(!!inst().ask('work:on')); // the List toggle is there while the Work piece is on: a signed-in maintainer of a forge
   if (offPaint) offPaint();
@@ -286,6 +290,7 @@ function paintBar() {
     b.textContent = b.dataset.workAs === 'inbox' ? t(inst(), 'inbox') : t(inst(), 'graph'); // the page's words (core/strings.js)
   }
   if (els.stage) els.stage.classList.toggle('is-inbox', inInbox());
+  pageMap().setCovered(inInbox() && w.status === 'ok'); // the queue lies over the whole map: nothing is drawn under it
   els.busy.hidden = !(on() && w.status === 'ok' && w.updating);
   els.loading.hidden = !(on() && w.status === 'loading');
   const lines = [...(w.stale ? [w.stale] : []), ...(w.lastError ? [w.lastError] : []), ...w.problems.map((p) => p.text)];
@@ -460,9 +465,10 @@ const STALLED_MS = 5 * RUNS_POLL_MS;
 
 /**
  * Reads the graph (spec 0012 D7): once at a time. Asked while a read is on its way (the Work layer's, or the view's), it waits for that one and adds what it wants done with the answer
- * (a node to select); a refresh (`again`) or the minute's poll starts a read of its own, which takes over what the read it replaces was to do (its answer is dropped).
+ * (a node to select). An answer that says it is an old one, the forge being read behind it (`refreshing`: server/forge-routes.js), is drawn at once and followed by a read that waits for the new one
+ * (`wait`), which is drawn if it says something else. A refresh (`again`) or the minute's poll starts a read of its own, which takes over what the read it replaces was to do (its answer is dropped).
  */
-function load({ select = null, ask = null, again = false, quiet = false } = {}) {
+function load({ select = null, ask = null, again = false, quiet = false, wait = false } = {}) {
   if (reading && !again && !quiet) {
     if (select) reading.select = select;
     if (ask) reading.ask = ask;
@@ -474,7 +480,7 @@ function load({ select = null, ask = null, again = false, quiet = false } = {}) 
     ask = ask || reading.ask;
     quiet = quiet && reading.quiet;
   }
-  const mine = { select, ask, quiet, done: null, at: Date.now() };
+  const mine = { select, ask, quiet, wait, done: null, at: Date.now() };
   mine.done = fetchGraph(mine, again).finally(() => { if (reading === mine) reading = null; });
   reading = mine;
   return mine.done;
@@ -495,19 +501,19 @@ async function fetchGraph(request, again) {
   } else if (!request.quiet) { w.updating = true; paintBar(); } // a refresh keeps the last answer on the map until the new one is here
   let res;
   try {
-    res = await credentialed(i)(GRAPH_URL, { headers: { accept: 'application/json', ...(again && !request.quiet ? { 'cache-control': 'no-cache' } : {}) } }); // Refresh asks the forge again
+    res = await credentialed(i)(request.wait ? `${GRAPH_URL}?wait=1` : GRAPH_URL, { headers: { accept: 'application/json', ...(again && !request.quiet ? { 'cache-control': 'no-cache' } : {}) } }); // Refresh asks the forge again
   } catch {
     if (mine !== seq) return false;
-    return refuse(i.offline() ? { state: 'offline' } : { state: 'server', message: 'cornfield could not be reached.' }, request.quiet);
+    return refuse(i.offline() ? { state: 'offline' } : { state: 'server', message: 'cornfield could not be reached.' }, request.quiet && !request.wait);
   }
   if (mine !== seq) return false;
-  if (res.status === 401 || res.status === 403) return refuse({ state: 'sign-in', status: res.status, signIn: signInUrl(location.origin, location.href) }, request.quiet);
+  if (res.status === 401 || res.status === 403) return refuse({ state: 'sign-in', status: res.status, signIn: signInUrl(location.origin, location.href) }, request.quiet && !request.wait);
   let body = null;
   try { body = await res.json(); } catch { body = null; }
   if (mine !== seq) return false;
   if (!res.ok || !body || body.ok === false || !Array.isArray(body.nodes)) {
     const words = res.status === 404 ? 'This server does not answer for the map of work yet: update cornfield.' : body && typeof body.error === 'string' ? body.error.slice(0, 200) : `The server answered ${res.status}.`;
-    return refuse({ state: 'server', message: words }, request.quiet);
+    return refuse({ state: 'server', message: words }, request.quiet && !request.wait); // a read that was waited for is said: what is drawn may be hours old
   }
   return arrive(body, request);
 }
@@ -543,6 +549,17 @@ function refuse(detail, quiet) {
   return false;
 }
 
+/** What an answer says of its own age when the forge could not be asked again */
+const staleOf = (body) => (typeof body.stale === 'string' ? body.stale.slice(0, 200) : '');
+/** What the last answer said, and the map it was drawn over: the next one, if it says the same, is not drawn again */
+let drawn = null;
+/** After an old answer (`refreshing`), the new one: waited for in the background, "Updating…" shown meanwhile; what could not be found in the old one is looked for in it */
+function followUp(body, { select = null, ask = null } = {}) {
+  if (body.refreshing !== true) return false;
+  reading = null; // the read that brought this answer has done what it was for: the next takes nothing over from it
+  return load({ select, ask, quiet: true, wait: true });
+}
+
 function arrive(body, { select, ask, quiet }) {
   const i = inst();
   const w = work();
@@ -551,12 +568,22 @@ function arrive(body, { select, ask, quiet }) {
   const base = state.baseNodes && state.baseNodes.length ? state.baseNodes : (w.saved ? w.saved.nodes : state.nodes);
   const baseEdges = state.baseNodes && state.baseNodes.length ? state.baseEdges : (w.saved ? w.saved.edges : state.edges); // its ownership edges say which area a node is in
   const had = w.badges ? w.badges.size : -1;
+  const says = JSON.stringify([body.nodes, body.edges, body.problems]);
+  if (quiet && !first && !select && !ask && drawn && drawn.says === says && drawn.base === base) { // the same work as is drawn (most minutes): nothing is laid out or drawn again
+    w.updating = false;
+    w.lastError = '';
+    w.stale = staleOf(body);
+    paintBar();
+    followUp(body);
+    return true;
+  }
+  drawn = { says, base };
   setWorkGraph(state, body, base, baseEdges);
   w.badges = badgeIndex(w.nodes, w.edges);
   w.status = 'ok';
-  w.updating = false;
+  w.updating = body.refreshing === true;
   w.lastError = '';
-  w.stale = typeof body.stale === 'string' ? body.stale.slice(0, 200) : '';
+  w.stale = staleOf(body);
   card.clear();
   if (on()) {
     showWork(state);
@@ -574,12 +601,18 @@ function arrive(body, { select, ask, quiet }) {
   if (!on()) { // the Map view: the Work layer's badges, from the same answer
     if (first || !quiet || had !== w.badges.size) i.emit('layers:redraw'); // the row's count
     render(); // the badges are drawn from this answer
+    followUp(body);
     if ((first || !quiet) && badgesDrawn()) announce(i, `Work layer: ${w.badges.size} ${w.badges.size === 1 ? 'node has' : 'nodes have'} open work.`);
     return true;
   }
   // One sentence: the live region says only the last thing it is given, so what the view opened on and the node an address asked for are said together
   const opened = first || !quiet ? openedWords(w.counts) : '';
   const id = select || nodeForAddress(ask, w.nodes);
+  if ((select || (ask && ask.kind && !ask.bad)) && body.refreshing === true && !w.nodes.some((n) => n.id === id)) { // newer than this old answer, perhaps: the one on its way says
+    if (opened) announce(i, opened);
+    return followUp(body, { select, ask });
+  }
+  followUp(body);
   if (id && pick(id)) {
     const shown = shownInOrder();
     const node = state.selectedNode;
@@ -836,8 +869,11 @@ export function resetWorkViewForTests() {
   badges = null;
   badgeWas = false;
   reading = null;
+  drawn = null;
   laneEls = [];
   laneKey = null;
+  for (const stop of listening) stop();
+  listening = [];
   wired = false;
   offered = false;
   els = null;

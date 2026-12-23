@@ -265,8 +265,10 @@ export function createGitHubForge(forge, { token = null, fetch, apiUrl, timeoutM
     async checks(ref) {
       const at = segments(ref);
       const what = `the checks on ${ref} in ${forge.repo}`;
-      const runs = await client.list(`repos/${repo}/commits/${at}/check-runs?per_page=${PER_PAGE}`, { what, items: (b) => b?.check_runs });
-      const statuses = await client.list(`repos/${repo}/commits/${at}/status?per_page=${PER_PAGE}`, { what, items: (b) => b?.statuses });
+      const [runs, statuses] = await Promise.all([
+        client.list(`repos/${repo}/commits/${at}/check-runs?per_page=${PER_PAGE}`, { what, items: (b) => b?.check_runs }),
+        client.list(`repos/${repo}/commits/${at}/status?per_page=${PER_PAGE}`, { what, items: (b) => b?.statuses }),
+      ]);
       return [...runs.map(toRun), ...statuses.map(toStatus)];
     },
 

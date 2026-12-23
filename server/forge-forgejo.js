@@ -151,6 +151,7 @@ export function createForgejoForge(forge, { token = null, fetch, apiUrl, timeout
     headers: { Accept: 'application/json' },
     fetch,
     timeoutMs,
+    maxInFlight: 16, // often one small machine, its database a file
   });
   const repo = repoPath(forge.repo);
   const pullWhat = (n) => `pull request #${n} in ${forge.repo}`;

@@ -18,6 +18,26 @@ export function install(ctx) {
   const { ui, m, fn, state, $ } = ctx;
   const { announce, t, isNodeVisible } = ctx.h;
 
+  /** The reads asked ahead (`work:warm`: the Inbox's pointer rests on its row): number -> `{ at, posts, read }`; used once, while it is under
+   *  half a minute old and nothing was sent from here since (`m.posts`: a step taken may have changed what it says) */
+  const warmed = new Map();
+  const WARM_MS = 30_000;
+  const isWarm = (kept) => Date.now() - kept.at < WARM_MS && kept.posts === m.posts;
+  function warmPull(n) {
+    const kept = warmed.get(n);
+    if (n === ui.selected || (kept && isWarm(kept))) return;
+    warmed.set(n, { at: Date.now(), posts: m.posts, read: fn.request(pullUrl(n), false) });
+    if (warmed.size > 20) warmed.delete(warmed.keys().next().value);
+  }
+  /** The read asked ahead for a pull request, if there is one and it did not fail; null otherwise */
+  async function takeWarm(n) {
+    const kept = warmed.get(n);
+    warmed.delete(n);
+    if (!kept || !isWarm(kept)) return null;
+    const res = await kept.read;
+    return res.ok ? res : null;
+  }
+
   /** Shows a pull request in the node panel: asks for its files and checks (the node panel's own line of checks is read from the same route) */
   async function selectPull(n) {
     const token = ++m.pullToken;
@@ -32,7 +52,7 @@ export function install(ctx) {
     ui.lit = null;
     ui.note = null;
     fn.paint();
-    const res = fn.preloaded('pull', n) || await fn.request(pullUrl(n), false);
+    const res = fn.preloaded('pull', n) || await takeWarm(n) || await fn.request(pullUrl(n), false);
     if (token !== m.pullToken) return;
     if (!res.ok) {
       ui.detailError = fn.failWords(res, `pull request ${n}`);
@@ -230,5 +250,5 @@ export function install(ctx) {
   }
 
   // what other parts put in the panel gets its parts (a hook is a part of the same name)
-  Object.assign(fn, { selectPull, loadLanding, cancelLanding, clearPull, selectionWords, itemHtml: (...a) => withParts(itemHtml(...a)), detailParts, pullParts, nodeButton: (n) => withParts(nodeButton(n)), finishAction, rerunCheck });
+  Object.assign(fn, { selectPull, warmPull, loadLanding, cancelLanding, clearPull, selectionWords, itemHtml: (...a) => withParts(itemHtml(...a)), detailParts, pullParts, nodeButton: (n) => withParts(nodeButton(n)), finishAction, rerunCheck });
 }

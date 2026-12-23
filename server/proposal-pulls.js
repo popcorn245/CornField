@@ -33,8 +33,8 @@ import { ForgeError } from './forge.js';
 import { PROPOSAL_FILE } from './files.js';
 import { latestReview, proposalHash } from './reviews.js';
 
-/** How many pull requests have their files asked at once */
-const PARALLEL = 6;
+/** How many pull requests have their files asked at once (the forge's client holds the requests themselves to what the forge takes: forge-http.js `MAX_IN_FLIGHT`) */
+const PARALLEL = 48;
 /** The most answers kept per server (a PR's files, or a file's text, at one head sha); the oldest goes first */
 export const CACHE_MAX = 500;
 
@@ -231,9 +231,11 @@ export async function reviewStates(forge, where, entries, { now = Date.now } = {
       }
       let pushedAt = null;
       try {
+        const said = forge.comments(n);
+        said.catch(() => {}); // awaited below: when the commits fail first, its own failure is not left unhandled
         const commits = await atSha(where, `commits ${n}@${head}`, () => forge.pullCommits(n));
         pushedAt = commits.length ? commits[commits.length - 1].date : null;
-        const comments = await forge.comments(n);
+        const comments = await said;
         /** @type {Record<string, PullReviewState>} */
         const byIndex = {};
         for (const i of at) {

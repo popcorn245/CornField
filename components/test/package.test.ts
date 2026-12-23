@@ -353,7 +353,7 @@ describe('what a build leaves in dist/ (D11)', () => {
     if (!fs.existsSync(path.join(dist, 'index.js'))) execFileSync(process.execPath, [path.join(PACKAGE, 'scripts', 'build.mjs')], { cwd: PACKAGE, stdio: 'pipe' });
   }, 120_000);
   const read = (f: string) => fs.readFileSync(path.join(dist, f), 'utf8');
-  const importsOf = (f: string) => [...read(f).matchAll(/(?:from|import)\s*["'](\.[^"']+)["']/g)].map((m) => m[1]);
+  const importsOf = (f: string) => [...read(f).matchAll(/(?:from|import)\s*["'`](\.[^"'`]+)["'`]/g)].map((m) => m[1]);
 
   it('has one entry for all and one per component, which share one runtime chunk', () => {
     expect(fs.existsSync(path.join(dist, 'index.js'))).toBe(true);
@@ -374,24 +374,27 @@ describe('what a build leaves in dist/ (D11)', () => {
   it('a map that is handed its data loads none of the scope: the loading, the states and the server\'s theme are a chunk of their own, imported only for a src', () => {
     const reach = (entry: string, dynamic: boolean, seen = new Set<string>()): Set<string> => {
       const text = read(entry);
-      const pattern = dynamic ? /(?:from|import)\s*\(?\s*["'](\.[^"']+)["']/g : /(?:from|import)\s*["'](\.[^"']+)["']/g;
+      const pattern = dynamic ? /(?:from|import)\s*\(?\s*["'`](\.[^"'`]+)["'`]/g : /(?:from|import)\s*["'`](\.[^"'`]+)["'`]/g;
       for (const m of text.matchAll(pattern)) { const target = path.posix.normalize(path.posix.join(path.posix.dirname(entry), m[1])); if (!seen.has(target)) { seen.add(target); reach(target, dynamic, seen); } }
       return seen;
     };
-    // a string only each module holds (the build is not minified, but a module's path comment is not always kept)
-    const probes = { 'pieces/scope.js': '// ../explorer/pieces/scope.js', 'engine/source.js': '/cornfield/config.json', 'engine/theme-sheet.js': 'constructable stylesheets are not available', 'pieces/status.js': 'source-announcer' };
+    // a string only each module holds; pieces/scope.js has none of its own, so its chunk is known by its name
+    const isScope = (f: string) => /^chunks\/scope-[\w-]{8}\.js$/.test(f);
+    expect([...reach('corn-map.js', false)].some(isScope)).toBe(false);
+    expect([...reach('corn-map.js', true)].some(isScope)).toBe(true);
+    const probes = { 'engine/source.js': '/cornfield/config.json', 'engine/theme-sheet.js': 'constructable stylesheets are not available', 'pieces/status.js': 'source-announcer' };
     const statics = [...reach('corn-map.js', false)].map((f) => read(f)).join('\n');
     for (const [module, probe] of Object.entries(probes)) expect(statics.includes(probe), module).toBe(false);
     const all = [...reach('corn-map.js', true)].map((f) => read(f)).join('\n');
     for (const [module, probe] of Object.entries(probes)) expect(all.includes(probe), module).toBe(true);
     // corn-scope has it at once: no second round trip for a scope
-    expect([...reach('corn-scope.js', false)].some((f) => read(f).includes('// ../explorer/pieces/scope.js'))).toBe(true);
+    expect([...reach('corn-scope.js', false)].some(isScope)).toBe(true);
   });
 
   it('a review that is handed its data loads none of the load: the config and the map read, the states and the server\'s theme are a chunk of their own, imported only for a src', () => {
     const reach = (entry: string, dynamic: boolean, seen = new Set<string>()): Set<string> => {
       const text = read(entry);
-      const pattern = dynamic ? /(?:from|import)\s*\(?\s*["'](\.[^"']+)["']/g : /(?:from|import)\s*["'](\.[^"']+)["']/g;
+      const pattern = dynamic ? /(?:from|import)\s*\(?\s*["'`](\.[^"'`]+)["'`]/g : /(?:from|import)\s*["'`](\.[^"'`]+)["'`]/g;
       for (const m of text.matchAll(pattern)) { const target = path.posix.normalize(path.posix.join(path.posix.dirname(entry), m[1])); if (!seen.has(target)) { seen.add(target); reach(target, dynamic, seen); } }
       return seen;
     };
@@ -407,7 +410,7 @@ describe('what a build leaves in dist/ (D11)', () => {
   });
 
   it('a map alone loads none of the review, the two load one engine once, and no chunk imports back the chunk that imported it', () => {
-    const edges = (f: string, dynamic: boolean) => [...read(f).matchAll(dynamic ? /(?:from|import)\s*\(?\s*["'](\.[^"']+)["']/g : /(?:from|import)\s*["'](\.[^"']+)["']/g)].map((m) => path.posix.normalize(path.posix.join(path.posix.dirname(f), m[1])));
+    const edges = (f: string, dynamic: boolean) => [...read(f).matchAll(dynamic ? /(?:from|import)\s*\(?\s*["'`](\.[^"'`]+)["'`]/g : /(?:from|import)\s*["'`](\.[^"'`]+)["'`]/g)].map((m) => path.posix.normalize(path.posix.join(path.posix.dirname(f), m[1])));
     const reach = (entry: string, dynamic: boolean, seen = new Set<string>([entry])): Set<string> => { for (const t of edges(entry, dynamic)) if (!seen.has(t)) { seen.add(t); reach(t, dynamic, seen); } return seen; };
     // a string only each review-side module holds: a map that shares a module with the review would carry the review's use of it (the size budget)
     const probes = {
@@ -440,7 +443,7 @@ describe('what a build leaves in dist/ (D11)', () => {
   it('carries cornfield\'s version: the one the server reports (the root package.json), in the code and in version.json', () => {
     const root = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8'));
     expect(version).toBe(root.version);
-    expect(read('index.js')).toContain(JSON.stringify(root.version));
+    expect(read('index.js')).toMatch(new RegExp(`["'\`]${root.version.replace(/\./g, '\\.')}["'\`]`)); // whichever quotes the minifier writes
     expect(JSON.parse(read('version.json'))).toEqual({ name: '@popcorn245/cornfield-components', cornfield: root.version });
     const own = JSON.parse(fs.readFileSync(path.join(PACKAGE, 'package.json'), 'utf8'));
     expect(own.version).toBe(root.version); // the package number moves with cornfield's: a release sets both

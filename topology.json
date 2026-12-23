@@ -11930,7 +11930,13 @@
       "to": "core-explorer-words-model",
       "dashed": true,
       "label": "imports"
+    },
+    {
+      "from": "core-server-page-head",
+      "to": "core-server-files",
+      "dashed": true,
+      "label": "imports"
     }
   ],
-  "updatedAt": "2026-12-07T09:10:45.780Z"
+  "updatedAt": "2026-12-23T18:17:03.731Z"
 }

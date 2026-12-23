@@ -185,7 +185,7 @@ ${scripts.map((f) => `<script type="module" src="${MAP}/cornfield/components/${f
     expect(served).toEqual({ name: '@popcorn245/cornfield-components', cornfield: version });
     expect(JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8')).version).toBe(version);
     const code = await page.evaluate(async (url) => (await fetch(url)).text(), `${MAP}/cornfield/components/index.js`);
-    expect(code).toContain(JSON.stringify(version));
+    expect(code.replace(/[`']/g, '"')).toContain(JSON.stringify(version)); // whichever quotes the minifier writes
 
     // under the policy the docs give a host, without 'unsafe-inline', nothing was refused
     expect(await page.evaluate(() => (window as any).__violations)).toEqual([]);

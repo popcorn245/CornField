@@ -177,6 +177,8 @@ export function mount(root, inst, options = {}) {
     // The specs part of what waits on you is read after a review is sent; the proposal bar says so when a run waits on the proposal it shows
     scope.on('decision', ({ open }) => { if (open !== false) fn.readSpecsQuiet(); });
     scope.on('proposal:bar', ({ open }) => fn.paintBarLine(open));
+    // The Inbox's pointer rests on a row: what its detail needs is asked ahead (a pull request, or a spec's; the rest needs nothing of the forge)
+    scope.on('work:warm', (item) => { if (ui.config && (item.kind === 'pull' || item.kind === 'proposal') && Number.isInteger(item.number)) fn.warmPull(item.number); });
     scope.on('work:answer', ({ run }) => { fn.answerFromBar(run); });
     // A bad link's way on (the proposal bar asks), and the node panel's "Start a run"
     scope.on('work:open-specs', () => { fn.openForge({ tab: 'specs' }); return true; });

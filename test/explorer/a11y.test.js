@@ -49,6 +49,7 @@ import { initWorkView, resetWorkViewForTests } from '../../explorer/work-view.js
 import { explorerPage } from '../helpers.js';
 
 import { explorerCss } from './stylesheets.js';
+import { withQuickStyles } from './quick-styles.js';
 const EXPLORER = path.resolve(__dirname, '../../explorer');
 const page = explorerPage({ pieces: ['map'] });
 const body = /<body>([\s\S]*)<\/body>/.exec(page)[1].replace(/<script[\s\S]*?<\/script>/g, '');
@@ -96,7 +97,7 @@ async function audit(...regions) {
   for (const sel of regions) if (!document.querySelector(sel)) throw new Error(`audit: nothing matches ${sel}`);
   // An iframe is left to its own check below: happy-dom cannot run axe across a frame
   const include = regions.length ? regions : [document.documentElement];
-  const r = await axe.run({ include, exclude: [['iframe']] }, { resultTypes: ['violations'], runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'] }, rules: { 'color-contrast': { enabled: false } } });
+  const r = await withQuickStyles(() => axe.run({ include, exclude: [['iframe']] }, { resultTypes: ['violations'], runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'] }, rules: { 'color-contrast': { enabled: false } } }));
   return r.violations.flatMap((v) => v.nodes.map((n) => `${v.id}: ${n.target.join(' ')}`));
 }
 

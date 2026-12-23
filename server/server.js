@@ -63,7 +63,7 @@ import { BRAND_SVG_CSP, MANIFEST_PATH, appNameOf, brandAssetFile, brandImages, c
 import { clientStrings } from '../core/strings.js';
 import { clientLayers } from '../core/layers.js';
 import { MAX_THEME_ASSET_BYTES, MAX_THEME_BYTES, THEME_ASSET_PREFIX, THEME_NAME, THEME_SVG_CSP, clientTheme, cssProblems, cssUrls, fontOrigins, themeAssetFile, themeAssetPath, themeUrlTarget } from '../core/theme.js';
-import { decodePath, inside, isUnder, named, notFound, readPlain, sendFile } from './files.js';
+import { decodePath, inside, isUnder, named, notFound, readPlain, sendFile, versionOf } from './files.js';
 import { serveProposals } from './proposals.js';
 import { serveForge } from './forge-routes.js';
 import { hasAdapter } from './forge.js';
@@ -82,7 +82,7 @@ import { COMPONENTS_PREFIX, createComponents } from './components.js';
 import { createSpecPoll } from './spec-poll.js';
 import { createRunnerWatch, runnerPresence } from './runner-presence.js';
 import { createTriggers } from './triggers.js';
-import { brandHead, escapeHtml, themeHead, themeHtmlTag } from './page-head.js';
+import { brandHead, escapeHtml, moduleHead, themeHead, themeHtmlTag } from './page-head.js';
 import { compressResponse } from './compress.js';
 import { createHistory } from '../core/history.js';
 import { clientWords, readGlossary } from '../core/glossary.js';
@@ -109,11 +109,17 @@ const PKG = JSON.parse(fs.readFileSync(path.join(CORNFIELD_DIR, 'package.json'),
 const JSON_HEADERS = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' };
 const sendJson = (res, status, body) => { res.writeHead(status, JSON_HEADERS); res.end(JSON.stringify(body)); };
 
-/** The import map the page carries: the config's (repo-local modules a source needs) */
-function importMapOf(config) {
-  const imports = { ...(config.importMap || {}) };
-  return Object.keys(imports).length ? JSON.stringify({ imports }) : '';
+/** The import map the page carries: cornfield's own modules at the version they are now (server/page-head.js), and the config's (repo-local modules a source needs) */
+const importMapOf = (config, modules) => JSON.stringify({ imports: { ...modules, ...(config.importMap || {}) } }).replace(/</g, '\\u003c');
+
+/** The real file behind one of cornfield's own browser URLs, or null when it is not one: the explorer's .js and .css, the core modules it imports, and the plugins' sources */
+function ownFile(url) {
+  if (url.startsWith('/explorer/')) return /\.(?:js|css)$/.test(url) ? inside(EXPLORER_DIR, url.slice('/explorer'.length)) : null;
+  if (url.startsWith('/core/')) return BROWSER_CORE.includes(url.slice('/core/'.length)) ? inside(CORE_DIR, url.slice('/core/'.length)) : null;
+  return BROWSER_PLUGINS.has(url) ? inside(PLUGINS_DIR, url.slice('/plugins/'.length)) : null;
 }
+/** One of those URLs with the version of the file behind it, which the browser then keeps (server/files.js `sendFile`) */
+const versioned = (url) => { const v = versionOf(ownFile(url)); return v ? `${url}?v=${v}` : url; };
 
 /**
  * The Content-Security-Policy of every page: everything from this origin, nothing from anywhere else
@@ -320,9 +326,8 @@ export function createCornfieldServer(config, opts = {}) {
   // Landing on approval needs somebody signed in to land as, like the hooks' events: a half-set key is a startup error
   if (config.approveLands && !auth.enabled) throw new Error('The config says proposals.approveLands, but sign-in is not set up. An approval is a signed-in maintainer\'s, and it lands as them, so without sign-in nothing would ever land: set up sign-in (docs/sign-in.md), or remove approveLands.');
   const root = config.root;
-  const importMap = importMapOf(config);
   const theme = config.theme || {};
-  const csp = cspOf(importMap, theme);
+  const csp = cspOf('', theme);
   const themeFile = themeFilesOf(config);
   const brandFile = brandFilesOf(config);
   const repoModules = repoModuleDirs(config);
@@ -404,13 +409,17 @@ export function createCornfieldServer(config, opts = {}) {
   };
 
   const page = () => {
+    const { imports, preload } = moduleHead('/explorer/main.js', ownFile);
+    for (const url of BROWSER_PLUGINS) Object.assign(imports, moduleHead(url, ownFile).imports);
+    const importMap = importMapOf(config, imports);
     const html = fs.readFileSync(path.join(EXPLORER_DIR, 'index.html'), 'utf8')
-      .replace('<!--@importmap-->', importMap ? `<script type="importmap">${importMap}</script>` : '')
+      .replace(/(<link rel="stylesheet" href="|<script (?:type="module" )?src=")(\/explorer\/[\w./-]+)"/g, (_all, tag, url) => `${tag}${versioned(url)}"`)
+      .replace('<!--@importmap-->', () => `<script type="importmap">${importMap}</script>`)
       .replace('<html lang="en">', () => themeHtmlTag(theme))
       .replace('<!--@theme-->', () => themeHead(theme)) // a function, so a `$` in a font URL is not a replacement pattern
-      .replace('<!--@brand-->', () => brandHead(config.brand))
+      .replace('<!--@brand-->', () => [...preload.map((url) => `<link rel="modulepreload" href="${url}" />`), brandHead(config.brand)].join('\n  ')) // after cornfield's stylesheets, which the first paint waits for
       .replace(/<title>[^<]*<\/title>/, () => `<title>${escapeHtml(titleOf(config))}</title>`); // a function: a `$` in a name is not a pattern
-    return html;
+    return { html, csp: cspOf(importMap, theme) };
   };
 
   const server = http.createServer(async (req, res) => {
@@ -522,8 +531,9 @@ export function createCornfieldServer(config, opts = {}) {
     }
 
     if (reqPath === '/' || reqPath === '/index.html') {
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
-      return res.end(req.method === 'HEAD' ? undefined : page());
+      const { html, csp: withMap } = page();
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', 'Content-Security-Policy': withMap });
+      return res.end(req.method === 'HEAD' ? undefined : html);
     }
     if (themeFile.has(reqPath)) return sendTheme(req, res, config, themeFile.get(reqPath), reqPath);
     if (reqPath.startsWith(THEME_ASSET_PREFIX)) return sendThemeAsset(req, res, config, reqPath);
@@ -594,14 +604,9 @@ export function createCornfieldServer(config, opts = {}) {
     }
     if (reqPath.startsWith('/explorer/')) {
       // The name asked for is what must be .js or .css; the file is judged against cornfield's own explorer folder, where that really is
-      if (!/\.(?:js|css)$/.test(reqPath)) return notFound(res, reqPath);
-      return sendFile(req, res, inside(EXPLORER_DIR, reqPath.slice('/explorer'.length)), reqPath);
+      return sendFile(req, res, ownFile(reqPath), reqPath);
     }
-    if (reqPath.startsWith('/core/')) {
-      const name = reqPath.slice('/core/'.length);
-      return BROWSER_CORE.includes(name) ? sendFile(req, res, inside(CORE_DIR, name), reqPath) : notFound(res, reqPath);
-    }
-    if (BROWSER_PLUGINS.has(reqPath)) return sendFile(req, res, inside(PLUGINS_DIR, reqPath.slice('/plugins/'.length)), reqPath);
+    if (reqPath.startsWith('/core/') || BROWSER_PLUGINS.has(reqPath)) return sendFile(req, res, ownFile(reqPath), reqPath);
     if (reqPath.startsWith('/repo/')) {
       const rel = reqPath.slice('/repo/'.length);
       // The allowlist judges the name asked for, then the file it really is: a .js file, and (unless the import map names it) really inside a listed module folder

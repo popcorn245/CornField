@@ -37,7 +37,7 @@ export function cornTokens() {
     load(requested) {
       if (requested !== id) return null;
       this.addWatchFile(join(REPO, 'explorer', 'tokens.css'));
-      return `export default ${JSON.stringify(tokensCss())};`;
+      return `export default ${JSON.stringify(tokensCss().replace(/\n\s*/g, ''))};`; // on one line: dist/tokens.css is the one people read
     },
   };
 }

@@ -4,7 +4,7 @@
  * The Work inbox in cornfield's page (spec 0016 D1, D2, D5 to D8): the queue of what needs you, over the Work view's stage, beside the node panel. Its rules are
  * inbox-model.js (pure); work-view.js owns the read of the graph and the Inbox · Graph toggle, and mounts this once.
  *
- *   mount(stage, { pick, act, announce, refresh, colorOf, say, showOnMap, toGraph, now })  -> { paint(graph, { on, selected, scene }), focus(), destroy() }
+ *   mount(stage, { pick, act, announce, refresh, colorOf, say, showOnMap, toGraph, warm, now })  -> { paint(graph, { on, selected, scene }), focus(), destroy() }
  *
  * `pick(id)` selects a piece of work (the node panel opens on it, with its actions: spec 0015's action bar); `act(id, key)` selects it and presses the node panel's own control for
  * that action (`key`, inbox-model.js ACTIONS), with its confirm step. Every word from the forge is set as text, never as HTML. J and K (and the arrows) move through the open groups,
@@ -16,6 +16,9 @@
 import { GROUPS, ACTIONS, inboxOf, aroundOf, headingOf, openedWords, orderOf, rowWords } from '../inbox-model.js';
 import { relativeTime } from '../review-model.js';
 import { tagOf } from '../work-model.js';
+
+/** How long the pointer rests on a row before what its detail needs is asked for: a pointer passing over the queue asks for nothing */
+const REST_MS = 80;
 
 const SHAPE = { thread: 'circle', issue: 'circle', proposal: 'diamond', run: 'hexagon', pull: 'rounded', deploy: 'square' };
 
@@ -49,7 +52,7 @@ const make = (tag, cls, words) => { const el = document.createElement(tag); if (
 /**
  * @param {HTMLElement} stage the Work view's stage (the map's box)
  * @param {{ pick: (id: string) => boolean, act: (id: string, key: string) => void, announce: (words: string) => void, now?: () => number, refresh: () => void, colorOf?: (kind: string) => string,
- *   say?: (key: string) => string, showOnMap?: (id: string) => void, toGraph?: () => void }} hooks
+ *   say?: (key: string) => string, showOnMap?: (id: string) => void, toGraph?: () => void, warm?: (id: string) => void }} hooks
  */
 export function mount(stage, hooks) {
   const now = hooks.now || (() => Date.now());
@@ -85,16 +88,48 @@ export function mount(stage, hooks) {
   let inbox = inboxOf(null);
   let selected = null;
   let was = false;
+  /** What the queue was last drawn from: the graph, the minute (the ages) and the open groups; while they are the same a new selection only moves the mark */
+  let drew = null;
 
   function paint(graph, { on, selected: sel = null, scene = null } = {}) {
     root.hidden = !on;
     if (!on) { was = false; return; }
-    inbox = inboxOf(graph);
     selected = sel;
+    const minute = Math.floor(now() / 60_000);
+    const folds = [...open].join(' ');
+    if (drew && drew.graph === graph && drew.minute === minute && drew.folds === folds && list.childElementCount) markSelected();
+    else { drew = { graph, minute, folds }; paintQueue(graph); }
+    const around = selected ? aroundOf(selected, scene) : null;
+    root.classList.toggle('is-picked', !!around);
+    paintAround(around);
+    if (!was) { hooks.announce(openedWords(inbox)); was = true; }
+  }
+
+  const isSelected = (r) => r.id === selected || !!(r.also && r.also.id === selected);
+  /** The one tab stop of the queue: the selected row, else the first */
+  const isStop = (r, first) => r.id === selected || (!selected && r.id === first);
+
+  /** The selection's mark and the tab stop, moved on the rows that are drawn */
+  function markSelected() {
+    const rows = new Map(inbox.rows.map((r) => [r.id, r]));
+    const first = order()[0];
+    for (const li of list.querySelectorAll('.hx-inbox-row')) {
+      const r = rows.get(li.dataset.id);
+      if (!r) continue;
+      li.classList.toggle('is-selected', isSelected(r));
+      const line = li.querySelector('[data-inbox-open]');
+      if (r.id === selected) line.setAttribute('aria-current', 'true'); else line.removeAttribute('aria-current');
+      line.tabIndex = isStop(r, first) ? 0 : -1;
+    }
+  }
+
+  function paintQueue(graph) {
+    inbox = inboxOf(graph);
     root.setAttribute('aria-label', t('inbox'));
     title.textContent = t('inbox');
     sub.textContent = headingOf(inbox);
     list.textContent = '';
+    const first = order()[0];
     if (!inbox.count) {
       const empty = make('p', 'hx-inbox-empty');
       empty.dataset.corn = 'empty';
@@ -120,7 +155,7 @@ export function mount(stage, hooks) {
       if (isOpen) {
         const ul = make('ul', 'hx-inbox-rows');
         ul.setAttribute('aria-label', titleOf(g.key));
-        for (const r of rows) ul.append(rowEl(r, g.key));
+        for (const r of rows) ul.append(rowEl(r, g.key, first));
         group.append(ul);
       }
       list.append(group);
@@ -130,14 +165,10 @@ export function mount(stage, hooks) {
       d.append(make('span', 'hx-inbox-group-title', t('drafts')), counted(inbox.drafts), make('span', 'hx-inbox-hint', 'in the checkout: nobody has been asked to decide them'));
       list.append(d);
     }
-    const around = selected ? aroundOf(selected, scene) : null;
-    root.classList.toggle('is-picked', !!around);
-    paintAround(around);
-    if (!was) { hooks.announce(openedWords(inbox)); was = true; }
   }
 
-  function rowEl(r, group) {
-    const li = make('li', `hx-inbox-row${r.id === selected || (r.also && r.also.id === selected) ? ' is-selected' : ''}`);
+  function rowEl(r, group, first) {
+    const li = make('li', `hx-inbox-row${isSelected(r) ? ' is-selected' : ''}`);
     li.dataset.corn = 'row';
     li.setAttribute('part', 'row');
     li.dataset.id = r.id;
@@ -148,7 +179,7 @@ export function mount(stage, hooks) {
     top.dataset.inboxOpen = r.id;
     top.setAttribute('aria-label', rowWords(r, ago));
     if (r.id === selected) top.setAttribute('aria-current', 'true');
-    top.tabIndex = r.id === selected || (!selected && r.id === order()[0]) ? 0 : -1;
+    top.tabIndex = isStop(r, first) ? 0 : -1;
     top.append(tagged(r.tag), make('span', 'hx-inbox-row-title', String(r.item.title || '')));
     const why = make('span', `hx-inbox-why${r.bad ? ' is-bad' : ''}`, r.why);
     li.append(glyph(r.item.kind, color(r.item.kind)), top, make('span', 'hx-inbox-age', ago), why);
@@ -326,9 +357,19 @@ export function mount(stage, hooks) {
     else if (e.key === 'Enter' && cur && el.closest('.hx-inbox-row')) { e.preventDefault(); act(cur); return; }
     else return;
     e.preventDefault();
-    if (to) choose(to);
+    if (to) { choose(to); warm(ids[ids.indexOf(to) + (i > ids.indexOf(to) ? -1 : 1)]); } // and the one after it, which the next key goes to
   }
 
+  /** A row is about to be picked, by the look of it (the pointer rests on it, or it is the next one down): what its detail needs of the forge is asked now, so it is there sooner */
+  let resting = 0;
+  const warm = (id) => { if (id && id !== selected && hooks.warm) hooks.warm(id); };
+  function onOver(e) {
+    clearTimeout(resting);
+    const row = e.target && e.target.closest ? e.target.closest('.hx-inbox-row') : null;
+    if (row) resting = setTimeout(() => warm(row.dataset.id), REST_MS);
+  }
+
+  root.addEventListener('pointerover', onOver);
   root.addEventListener('click', onClick);
   root.addEventListener('keydown', onKey);
 
@@ -338,7 +379,7 @@ export function mount(stage, hooks) {
     focus() { const el = (selected && rowOf(selected)) || list.querySelector('.hx-inbox-row'); if (el) el.querySelector('[data-inbox-open]').focus(); },
     /** The row of the selection and the next one in the order (the selection moves there after an action: D6) */
     order,
-    destroy() { root.removeEventListener('click', onClick); root.removeEventListener('keydown', onKey); root.remove(); },
+    destroy() { clearTimeout(resting); root.removeEventListener('pointerover', onOver); root.removeEventListener('click', onClick); root.removeEventListener('keydown', onKey); root.remove(); },
     el: root,
   };
 }

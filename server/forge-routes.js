@@ -48,6 +48,11 @@
  * a dozen API calls and the browser's revalidation is a 304; the panel's Refresh (`Cache-Control: no-cache`) asks the
  * forge again. When the forge is rate-limited or does not answer, the last answer is served with `stale` saying why,
  * for up to a day, instead of nothing.
+ *
+ * The work graph is asked for again behind the answer: one more than a minute old is served at once with `refreshing: true` (and no ETag, so it
+ * is never taken for the news), and the forge is read meanwhile, once however many ask. `?wait=1` waits for that read (the page's second ask).
+ * A read behind an answer is kept only while the answer it replaces is still the kept one: an action (which lets go of the kept answers) or a Refresh
+ * in the meantime is newer than what it asked.
  */
 
 import { createHash } from 'node:crypto';
@@ -123,7 +128,7 @@ function notesInput(config, since) {
 
 /**
  * The reads: the request's route, the forge call that answers it, and the key it is kept under.
- * @returns {{ key: string, load: (forge: import('./forge.js').Forge) => Promise<object> } | null}
+ * @returns {{ key: string, load: (forge: import('./forge.js').Forge) => Promise<object>, behind?: boolean } | null} `behind`: an old answer is served at once and read again behind it
  */
 function routeOf(reqPath, url, config, where, hooks = null, extra = {}) {
   if (reqPath === '/api/forge/release-notes') {
@@ -172,6 +177,7 @@ function routeOf(reqPath, url, config, where, hooks = null, extra = {}) {
     const mapping = createHash('sha256').update(JSON.stringify([config.deploys || null, config.threads ?? null])).digest('hex').slice(0, 12);
     return {
       key: `work-graph?config=${mapping}`,
+      behind: true,
       load: async (forge) => {
         let map = null;
         try { map = readMap(config); } catch { map = null; }
@@ -233,6 +239,9 @@ function kept(db, key, now) {
     return null;
   }
 }
+
+/** The reads on their way behind an old answer, per server (its `auth`): key -> `{ at, read }`, `at` when the answer it replaces was read */
+const behindOf = new WeakMap();
 
 /** Keeps an answer, and lets go of the ones too old to serve at all */
 function keep(db, key, etag, body, now) {
@@ -348,15 +357,32 @@ export async function serveForge(req, res, reqPath, url, ctx) {
     const had = db ? kept(db, key, now()) : null;
     let answer = had && !refresh && now() - Date.parse(had.at) < FRESH_MS ? had : null;
     let stale = null;
-    if (!answer) {
+    /** Asks the forge, and keeps the answer unless `still` says it is no longer wanted */
+    const read = async (still = () => true) => {
       const forge = auth.forgeFor(session);
+      const data = await route.load(forge);
+      const rate = forge.rateLimit();
+      const body = { data, rate: rate && (rate.remaining != null || rate.retryAfter != null) ? rateLimitWords(name, rate, new Date(now())) : null };
+      const etag = `"${createHash('sha256').update(JSON.stringify(body)).digest('hex').slice(0, 20)}"`;
+      if (db && still()) keep(db, key, etag, body, now());
+      return { etag, body, at: new Date(now()).toISOString() };
+    };
+    let refreshing = false;
+    let going = null;
+    if (!answer && had && !refresh && route.behind) {
+      let reads = behindOf.get(auth);
+      if (!reads) behindOf.set(auth, (reads = new Map()));
+      going = reads.get(key);
+      if (!going || going.at !== had.at) {
+        const mine = { at: had.at, read: read(() => kept(db, key, now())?.at === had.at).finally(() => { if (reads.get(key) === mine) reads.delete(key); }) };
+        mine.read.catch(() => {}); // whoever waits for it hears why; with nobody waiting, the next ask reads again
+        reads.set(key, (going = mine));
+      }
+      if (url.searchParams.get('wait') !== '1') { answer = had; refreshing = true; }
+    }
+    if (!answer) {
       try {
-        const data = await route.load(forge);
-        const rate = forge.rateLimit();
-        const body = { data, rate: rate && (rate.remaining != null || rate.retryAfter != null) ? rateLimitWords(name, rate, new Date(now())) : null };
-        const etag = `"${createHash('sha256').update(JSON.stringify(body)).digest('hex').slice(0, 20)}"`;
-        if (db) keep(db, key, etag, body, now());
-        answer = { etag, body, at: new Date(now()).toISOString() };
+        answer = await (going ? going.read : read());
       } catch (err) {
         // The forge is rate-limited or away: what was seen last is better than a blank panel, and says so
         if (!(had && err instanceof ForgeError && (err.code === 'rate-limited' || err.code === 'unavailable'))) throw err;
@@ -364,13 +390,14 @@ export async function serveForge(req, res, reqPath, url, ctx) {
         stale = err.message;
       }
     }
+    const old = stale || refreshing;
     const headers = { ETag: answer.etag };
-    if (!stale && answer.etag && req.headers['if-none-match'] === answer.etag) {
+    if (!old && answer.etag && req.headers['if-none-match'] === answer.etag) {
       res.writeHead(304, { ...headers, 'Cache-Control': 'no-cache' });
       res.end();
       return true;
     }
-    send(req, res, 200, { ok: true, forge: config.forge.type, repo: config.forge.repo, at: answer.at, rate: answer.body.rate, ...(stale ? { stale } : {}), ...answer.body.data }, stale ? {} : headers);
+    send(req, res, 200, { ok: true, forge: config.forge.type, repo: config.forge.repo, at: answer.at, rate: answer.body.rate, ...(stale ? { stale } : {}), ...(refreshing ? { refreshing } : {}), ...answer.body.data }, old ? {} : headers);
   } catch (err) {
     if (!(err instanceof ForgeError)) throw err;
     const wait = err.rateLimit && err.rateLimit.retryAfter != null ? { 'Retry-After': String(Math.ceil(err.rateLimit.retryAfter)) } : {};

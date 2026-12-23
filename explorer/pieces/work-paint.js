@@ -51,7 +51,7 @@ export function install(ctx) {
     const had = panel.contains(inst.active()) ? inst.active() : null;
     const again = had ? findAgain(had) : null;
     // A list drawn again must not move what the person is looking at: the scroll of the panel stays where it was
-    const scroller = panel.querySelector('.hx-forge-body');
+    const scroller = ui.open ? panel.querySelector('.hx-forge-body') : null; // (reading a scroll lays the page out: nothing to keep in a list that is shut)
     const scrolled = scroller ? scroller.scrollTop : 0;
     draw(panel);
     addParts(panel); // the hooks the panel was just drawn with are parts too
@@ -300,7 +300,7 @@ export function install(ctx) {
     $('forge-rate').textContent = rate;
     fn.paintRuns();
     paintButton();
-    paintTabsMore();
+    if (ui.open) paintTabsMore(); else tabsFor = null; // shut: it is asked again when it opens, and measuring it now would lay the whole page out for each row picked
   }
 
   /** The toggles that open the list (`data-action="toggle-forge"`: the Work view's List) say whether it is open */

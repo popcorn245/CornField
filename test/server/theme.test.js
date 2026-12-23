@@ -97,14 +97,14 @@ describe('a theme in the config', () => {
     const html = (await ask(s.port, '/')).body;
     const head = html.slice(0, html.indexOf('</head>'));
     expect(html.split('/explorer/theme-boot.js').length - 1).toBe(1);
-    const boot = head.indexOf('<script src="/explorer/theme-boot.js"></script>');
+    const boot = head.search(/<script src="\/explorer\/theme-boot\.js\?v=[\w-]+"><\/script>/);
     expect(boot).toBeGreaterThan(0);
     const links = [...head.matchAll(/<link\b[^>]*rel="stylesheet"[^>]*>/g)];
     const own = (fs.readFileSync(path.join(EXPLORER, 'index.html'), 'utf8').match(/<link rel="stylesheet"/g) || []).length;
     expect(links.length).toBe(own + 3); // cornfield's own (explorer/css/*, house.css…), then the font, theme.css and the named theme
     for (const l of links) expect(l.index, l[0]).toBeLessThan(boot);
     // nothing but whitespace between it and </head>, and the body after: no element is drawn before it runs
-    expect(head.slice(boot).replace('<script src="/explorer/theme-boot.js"></script>', '').trim()).toBe('');
+    expect(head.slice(boot).replace(/<script src="\/explorer\/theme-boot\.js\?v=[\w-]+"><\/script>/, '').trim()).toBe('');
     expect(html.indexOf('<body')).toBeGreaterThan(boot);
     // a classic script: not a module, not deferred, not async
     expect(head.slice(boot, boot + 60)).not.toMatch(/type="module"|\bdefer\b|\basync\b/);
@@ -137,12 +137,12 @@ describe('a theme in the config', () => {
     const csp = res.headers['content-security-policy'];
     expect(directive(csp, 'style-src')).toBe("style-src 'self' 'unsafe-inline' https://fonts.googleapis.com");
     expect(directive(csp, 'font-src')).toBe("font-src 'self' https://fonts.googleapis.com https://fonts.gstatic.com");
-    expect(directive(csp, 'script-src')).toBe("script-src 'self'");
+    expect(directive(csp, 'script-src')).toMatch(/^script-src 'self' 'sha256-[\w+/=]+'$/); // the page's import map
     expect(directive(csp, 'default-src')).toBe("default-src 'self'");
     expect(directive(csp, 'connect-src')).toBe("connect-src 'self'");
     expect(directive(csp, 'img-src')).toBe("img-src 'self' data: blob:");
-    // the same policy on every route
-    expect((await ask(s.port, '/cornfield/theme.css')).headers['content-security-policy']).toBe(csp);
+    // the same policy on every route, less the hash of the page's own import map
+    expect((await ask(s.port, '/cornfield/theme.css')).headers['content-security-policy']).toBe(csp.replace(/ 'sha256-[\w+/=]+'/, ''));
   });
 
   it('tells the browser the names and the default, and no path', async () => {

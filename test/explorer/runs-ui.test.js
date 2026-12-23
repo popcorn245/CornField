@@ -33,6 +33,7 @@ import { tokensUrl, revokeUrl } from '../../explorer/review-tokens-model.js';
 import { explorerPage } from '../helpers.js';
 
 import { explorerCss } from './stylesheets.js';
+import { withQuickStyles } from './quick-styles.js';
 const EXPLORER = path.resolve(__dirname, '../../explorer');
 const page = explorerPage({ pieces: ['map'] });
 const body = /<body>([\s\S]*)<\/body>/.exec(page)[1].replace(/<script[\s\S]*?<\/script>/g, '');
@@ -126,7 +127,7 @@ const openAgents = async (card = true) => {
   if (card && first) await showWork('run', first.dataset.workRef.slice('run:'.length));
 };
 const audit = async () => {
-  const r = await axe.run({ include: [document.documentElement] }, { resultTypes: ['violations'], runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'best-practice'] }, rules: { 'color-contrast': { enabled: false }, region: { enabled: false } } });
+  const r = await withQuickStyles(() => axe.run({ include: [document.documentElement] }, { resultTypes: ['violations'], runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'best-practice'] }, rules: { 'color-contrast': { enabled: false }, region: { enabled: false } } }));
   return r.violations.flatMap((v) => v.nodes.map((n) => `${v.id}: ${n.target.join(' ')}`));
 };
 
