@@ -78,8 +78,8 @@ export const MAX_THREADS = 100;
 export const MAX_LOCAL_PROPOSALS = 100;
 /** The longest text of a pull request or issue that is read for `Closes #n` and `[[mentions]]` */
 export const BODY_READ = 20_000;
-/** How many pull requests have their files, or threads their comments, asked at once */
-const PARALLEL = 6;
+/** How many pull requests have their files, or threads their comments, asked at once (the forge's client holds the requests themselves to what the forge takes: forge-http.js `MAX_IN_FLIGHT`) */
+const PARALLEL = 48;
 const DAY_MS = 86_400_000;
 /** How many numbers a `problems` line names */
 const NAMED = 12;
@@ -139,6 +139,9 @@ export function nodesOfFiles(files, nodes) {
 
 /** The order of the answer: newest first, then by id, so the same facts are the same bytes (the ETag) */
 const newest = (a, b) => (a.updated < b.updated ? 1 : a.updated > b.updated ? -1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+
+/** The most recently updated pull request first */
+const byUpdate = (a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : b.number - a.number);
 
 /** Runs `fn` over `items`, `PARALLEL` at a time, keeping the order */
 async function each(items, fn) {
@@ -206,15 +209,55 @@ const numbers = (ns) => `${ns.slice(0, NAMED).map((n) => `#${n}`).join(', ')}${n
 /** What a thread's comments said, kept by the time of the thread's last activity: `${number}` -> `{ stamp, refs, proposal }` */
 const threadMemos = new WeakMap();
 
+/** The forge for one read of the graph: a thread's comments are asked for once, though both a spec PR's review and its conversation read them */
+function oncePerRead(forge) {
+  const comments = new Map();
+  return Object.create(forge, {
+    comments: { value: (n) => { if (!comments.has(n)) comments.set(n, forge.comments(n)); return comments.get(n); } },
+  });
+}
+
 /** The errors that say the forge as a whole cannot be asked now: with nothing else read, the answer is that error, not an empty graph */
 const wholeForge = (err) => err instanceof ForgeError && ['rate-limited', 'unavailable', 'unauthorized'].includes(err.code);
+
+/**
+ * The threads drawn (the ideas, and the conversations of the open spec PRs) and what the comments of each link to, asked again only when its last activity moved.
+ * @returns {Promise<{ all: { kind: string, item: any }[], read: ({ refs: any[], proposal: string | null } | null)[], unread: number, first: string | null }>} `read` in the order of `all`,
+ *   null for one whose comments could not be read (`unread` of them; `first` says why)
+ */
+async function readThreads(forge, where, ideas, specPulls) {
+  let memo = threadMemos.get(where);
+  if (!memo) threadMemos.set(where, (memo = new Map()));
+  const all = [
+    ...ideas.map((item) => ({ kind: 'idea', item, texts: [text(item.body).slice(0, BODY_READ)], comments: item.comments ?? 0 })),
+    ...specPulls.map((item) => ({ kind: 'proposal', item, texts: [], comments: null })),
+  ];
+  let unread = 0;
+  let first = null;
+  const read = await each(all, async (t) => {
+    const key = `${t.kind}:${t.item.number}`;
+    const kept = memo.get(key);
+    if (kept && kept.stamp === t.item.updatedAt) return kept;
+    let comments = [];
+    // Nothing to ask for an idea that has no comment: its text is the issue's
+    if (!(t.kind === 'idea' && t.comments === 0)) {
+      try { comments = await forge.comments(t.item.number); } catch (err) { unread++; first ??= forgeWords(err); return null; }
+    }
+    const links = linksOf([...t.texts, ...comments.map((c) => text(c.body).slice(0, BODY_READ))]);
+    const done = { stamp: t.item.updatedAt, refs: links.refs, proposal: links.proposal };
+    memo.set(key, done);
+    if (memo.size > 400) memo.delete(memo.keys().next().value);
+    return done;
+  });
+  return { all, read, unread, first };
+}
 
 // ---------------------------------------------------------------------------
 //  The graph
 // ---------------------------------------------------------------------------
 
 /**
- * @param {import('./forge.js').Forge} forge the forge as the signed-in maintainer
+ * @param {import('./forge.js').Forge} asked the forge as the signed-in maintainer
  * @param {any} config
  * @param {{ nodes?: { id: string, file?: string, label?: string, type?: string, stack?: string }[] } | null} map the repo's map (null: not read)
  * @param {{ where?: any, runs?: { list: () => Promise<{ runs: any[] }> } | null, now?: () => number }} [opts]
@@ -222,7 +265,8 @@ const wholeForge = (err) => err instanceof ForgeError && ['rate-limited', 'unava
  * @returns {Promise<{ nodes: object[], edges: { from: string, to: string, rel: string }[], problems: Problem[] }>}
  * @throws {ForgeError} when the forge as a whole could not be asked and nothing of it was read (rate-limited, away, the token refused)
  */
-export async function workGraph(forge, config, map, { where = config, runs = null, now = Date.now } = {}) {
+export async function workGraph(asked, config, map, { where = config, runs = null, now = Date.now } = {}) {
+  const forge = oncePerRead(asked);
   const nowMs = now();
   /** @type {Problem[]} */
   const problems = [];
@@ -238,10 +282,13 @@ export async function workGraph(forge, config, map, { where = config, runs = nul
 
   // What each source gives, read at once; a source that fails says so and the rest goes on
   const windowStart = new Date(nowMs - WINDOW_DAYS * DAY_MS).toISOString();
+  // The files of the pull requests a list names are asked as soon as that list is here, while the slower lists are still on their way (kept by head: the read below joins it)
+  const early = (pulls) => { each(pulls, (pull) => attempt(() => filesAt(forge, where, pull))); return pulls; };
+  const recently = (pulls) => pulls.filter((p) => isDrawn(false, p.mergedAt || p.closedAt || p.updatedAt, nowMs)).sort(byUpdate).slice(0, MAX_RECENT_PULLS);
   const [openPulls, closedPulls, openIssues, closedIssues, deployRuns, runList, localFiles] = await Promise.all([
     // every open one, as the Specs list asks (it reads the same files, kept by head), so every open spec PR is here
-    attempt(() => forge.pulls({ state: 'open' })),
-    attempt(() => forge.pulls({ state: 'closed', limit: LIST_PULLS, sort: 'updated' })),
+    attempt(async () => early(await forge.pulls({ state: 'open' }))),
+    attempt(async () => { const pulls = await forge.pulls({ state: 'closed', limit: LIST_PULLS, sort: 'updated' }); early(recently(pulls)); return pulls; }),
     attempt(() => forge.issues({ state: 'open', labels: [], limit: LIST_ISSUES })),
     attempt(() => forge.issues({ state: 'closed', labels: [], limit: LIST_RECENT_ISSUES, since: windowStart })),
     attempt(() => forge.runs({ limit: LIST_RUNS })),
@@ -281,7 +328,6 @@ export async function workGraph(forge, config, map, { where = config, runs = nul
   };
 
   // ---- pull requests (and the spec PRs among them) ----
-  const byUpdate = (a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : b.number - a.number);
   const openAll = (openPulls.value ?? []).slice().sort(byUpdate);
   const isOpen = new Set(openAll.map((p) => p.number));
   // A pull request closed between the two lists is in both: it is the open one here
@@ -295,8 +341,24 @@ export async function workGraph(forge, config, map, { where = config, runs = nul
   }
   const listed = [...openAll, ...recentShown];
 
-  // A pull request's files, once for a head commit (kept), and the proposals its files add or change
-  const gotFiles = await each(listed, (pull) => attempt(() => filesAt(forge, where, pull)));
+  // A pull request's files, once for a head commit (kept), and the proposals its files add or change. As soon as its files are here what else it needs is asked, beside
+  // the other pull requests' files: a proposal's own file (kept by its head), and the checks of one that is no spec PR and sure to be drawn (the rest are asked below)
+  /** @type {Map<number, { value?: any, err?: any }>} */
+  const gotChecks = new Map();
+  const readChecks = async (pull) => { gotChecks.set(pull.number, await attempt(() => checksAt(forge, where, pull.head.sha, nowMs))); };
+  const surelyDrawn = new Set(openAll.slice(0, MAX_OPEN_PULLS).map((p) => p.number));
+  const gotFiles = await each(listed, async (pull) => {
+    const got = await attempt(() => filesAt(forge, where, pull));
+    if (got.err) return got;
+    const { value: specs = [] } = await attempt(() => pullProposals(forge, where, pull));
+    if (specs.length) {
+      // its conversation too, when the threads below are going to read it
+      const moved = label !== null && pull.state === 'open' && threadMemos.get(where)?.get(`proposal:${pull.number}`)?.stamp !== pull.updatedAt;
+      await Promise.all([...specs.map((entry) => attempt(() => readPullProposal(forge, where, entry))), moved ? attempt(() => forge.comments(pull.number)) : null]);
+    }
+    else if (surelyDrawn.has(pull.number) && pull.head && pull.head.sha) await readChecks(pull);
+    return got;
+  });
   const unread = [];
   const cut = [];
   const filesOf = new Map();
@@ -343,8 +405,19 @@ export async function workGraph(forge, config, map, { where = config, runs = nul
   if (unreadFile) say('proposals', `${unreadFile} proposal ${unreadFile === 1 ? 'file' : 'files'} in spec pull requests could not be read, so what ${unreadFile === 1 ? 'it adds and changes is' : 'they add and change are'} not drawn: ${firstUnread}`);
   const pullOf = new Map(pulls.map((p) => [p.number, p]));
   const openEntries = allEntries.filter((e) => pullOf.get(e.pull.number).state === 'open');
-  let states = [];
-  try { states = await reviewStates(forge, where, openEntries, { now: () => nowMs }); } catch { states = []; }
+  // The review states, the checks still to ask and the threads' comments do not wait for one another
+  const checkable = pulls.filter((p) => !specEntries.has(p.number) && p.state === 'open' && p.head && p.head.sha);
+  const isIdea = (issue) => label !== null && issue.labels.some((l) => l.toLowerCase() === label.toLowerCase());
+  const openNumbers = new Set((openIssues.value ?? []).map((i) => i.number));
+  const issues = [...(openIssues.value ?? []), ...(closedIssues.value ?? []).filter((i) => !openNumbers.has(i.number) && isDrawn(false, i.closedAt || i.updatedAt, nowMs))];
+  const ideas = issues.filter(isIdea);
+  const threads = label === null ? null : readThreads(forge, where, ideas.slice(0, MAX_THREADS), [...specEntries.keys()].map((n) => pullOf.get(n)).filter((p) => p.state === 'open'));
+  const [gotStates] = await Promise.all([
+    attempt(() => reviewStates(forge, where, openEntries, { now: () => nowMs })),
+    each(checkable.filter((p) => !gotChecks.has(p.number)), readChecks),
+    threads,
+  ]);
+  const states = gotStates.value ?? [];
   const stateOf = new Map(openEntries.map((e, i) => [e, states[i] || { pushedAt: null, review: null }]));
   if ([...stateOf.values()].some((s) => s.review && s.review.error)) say('proposals', 'The review of some spec pull requests could not be read, so they are not counted as waiting on you.');
 
@@ -382,13 +455,12 @@ export async function workGraph(forge, config, map, { where = config, runs = nul
   }
 
   // The checks on each open pull request's head, as counts (spec 0016 D9): asked each time, since a head's checks move while it stays
-  const checkable = pulls.filter((p) => !specEntries.has(p.number) && p.state === 'open' && p.head && p.head.sha);
-  const gotChecks = await each(checkable, (pull) => attempt(() => checksAt(forge, where, pull.head.sha, nowMs)));
   const checksOf = new Map();
   const noChecks = [];
-  for (const [i, pull] of checkable.entries()) {
-    if (gotChecks[i].err) noChecks.push(pull.number);
-    else checksOf.set(pull.number, gotChecks[i].value);
+  for (const pull of checkable) {
+    const got = gotChecks.get(pull.number);
+    if (got.err) noChecks.push(pull.number);
+    else checksOf.set(pull.number, got.value);
   }
   if (noChecks.length) say('pulls', `The checks of ${noChecks.length === 1 ? 'pull request' : 'pull requests'} ${numbers(noChecks)} could not be read, so they are not said.`);
 
@@ -420,14 +492,10 @@ export async function workGraph(forge, config, map, { where = config, runs = nul
   for (const [from, ids] of changed) for (const to of ids) if (mapIds.has(to) || planned.has(to)) edge(from, to, 'changes');
 
   // ---- issues, and the ideas among them as threads ----
-  const isIdea = (issue) => label !== null && issue.labels.some((l) => l.toLowerCase() === label.toLowerCase());
   if ((openIssues.value ?? []).length >= LIST_ISSUES) say('issues', `${LIST_ISSUES} or more issues are open: the ${LIST_ISSUES} newest are drawn, the older ones are not.`);
   if ((closedIssues.value ?? []).length >= LIST_RECENT_ISSUES) say('issues', `${LIST_RECENT_ISSUES} or more closed issues moved in the last ${WINDOW_DAYS} days: the ${LIST_RECENT_ISSUES} newest are read, the rest are not drawn.`);
-  const openNumbers = new Set((openIssues.value ?? []).map((i) => i.number));
-  const issues = [...(openIssues.value ?? []), ...(closedIssues.value ?? []).filter((i) => !openNumbers.has(i.number) && isDrawn(false, i.closedAt || i.updatedAt, nowMs))];
-  const ideas = [];
   for (const issue of issues) {
-    if (isIdea(issue)) { ideas.push(issue); continue; }
+    if (isIdea(issue)) continue;
     const open = issue.state === 'open';
     const id = `issue:${issue.number}`;
     put({ id, kind: 'issue', title: issue.title, state: issue.state, open, number: issue.number, url: webUrl(issue.url), updated: issue.updatedAt, author: issue.author ? issue.author.login : null });
@@ -437,32 +505,8 @@ export async function workGraph(forge, config, map, { where = config, runs = nul
   // ---- threads: ideas, and the conversations of the spec PRs ----
   if (label === null) say('threads', 'Threads are off in this config (threads: false), so no thread is drawn.');
   else {
-    const ideaItems = ideas.slice(0, MAX_THREADS);
-    const specThreads = [...specEntries.keys()].filter((n) => pullOf.get(n).state === 'open');
-    if (ideas.length > ideaItems.length) say('threads', `${ideas.length} ideas are in the window: the ${MAX_THREADS} newest are drawn.`);
-    let memo = threadMemos.get(where);
-    if (!memo) threadMemos.set(where, (memo = new Map()));
-    const all = [
-      ...ideaItems.map((item) => ({ kind: 'idea', item, texts: [text(item.body).slice(0, BODY_READ)], comments: item.comments ?? 0 })),
-      ...specThreads.map((n) => ({ kind: 'proposal', item: pullOf.get(n), texts: [], comments: null })),
-    ];
-    let unreadThreads = 0;
-    let firstThread = null;
-    const read = await each(all, async (t) => {
-      const key = `${t.kind}:${t.item.number}`;
-      const kept = memo.get(key);
-      if (kept && kept.stamp === t.item.updatedAt) return kept;
-      let comments = [];
-      // Nothing to ask for an idea that has no comment: its text is the issue's
-      if (!(t.kind === 'idea' && t.comments === 0)) {
-        try { comments = await forge.comments(t.item.number); } catch (err) { unreadThreads++; firstThread ??= forgeWords(err); return null; }
-      }
-      const links = linksOf([...t.texts, ...comments.map((c) => text(c.body).slice(0, BODY_READ))]);
-      const done = { stamp: t.item.updatedAt, refs: links.refs, proposal: links.proposal };
-      memo.set(key, done);
-      if (memo.size > 400) memo.delete(memo.keys().next().value);
-      return done;
-    });
+    const { all, read, unread: unreadThreads, first: firstThread } = await threads;
+    if (ideas.length > MAX_THREADS) say('threads', `${ideas.length} ideas are in the window: the ${MAX_THREADS} newest are drawn.`);
     if (unreadThreads) say('threads', `The comments of ${unreadThreads} ${unreadThreads === 1 ? 'thread' : 'threads'} could not be read, so what ${unreadThreads === 1 ? 'it mentions is' : 'they mention are'} not drawn: ${firstThread}`);
     all.forEach((t, i) => {
       const links = read[i];

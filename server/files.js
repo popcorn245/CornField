@@ -144,6 +144,28 @@ function etagOf(real, fd, stats) {
   }
 }
 
+/**
+ * The version of a file as it is now, for a URL that names it (`/explorer/main.js?v=<version>`): its content's hash, taken again only when the
+ * file changed. Null for a file that is not there.
+ * @param {string|null} real the real path `inside` gave
+ */
+export function versionOf(real) {
+  let fd = null;
+  try {
+    fd = fs.openSync(/** @type {string} */ (real), READ_FLAGS);
+    const stats = fs.fstatSync(fd);
+    const etag = stats.isFile() ? etagOf(real, fd, stats) : null;
+    return etag && etag.slice(3, -1);
+  } catch {
+    return null;
+  } finally {
+    if (fd !== null) fs.closeSync(fd);
+  }
+}
+
+/** For a URL that names the version it gets (`versionOf`): the browser keeps it and never asks again. `private`, as the page may be behind sign-in */
+const FOREVER = 'private, max-age=31536000, immutable';
+
 const matchesEtag = (header, etag) => !!header && (header.trim() === '*' || header.split(',').some((t) => t.trim().replace(/^W\//, '') === etag.replace(/^W\//, '')));
 
 /** A plain 404 that says nothing about what is there */
@@ -156,6 +178,7 @@ export function notFound(res, reqPath) {
  * Sends one file (it must be a plain file), `no-cache` with an ETag, so the browser asks every time and an
  * unchanged file answers 304. A missing file is a 404. `filePath` is the real path `inside` gave: it is opened once, without following a
  * link, and the type, the ETag and the body all come from that one descriptor. The Content-Type is the file's own, by its real name.
+ * A request that names the version it wants (`?v=`, as the page's own links do) and gets that one is told to keep it for good.
  * @param {import('node:http').IncomingMessage} req
  * @param {import('node:http').ServerResponse} res
  * @param {string|null} filePath
@@ -175,9 +198,10 @@ export function sendFile(req, res, filePath, reqPath) {
     return notFound(res, reqPath);
   }
   const etag = etagOf(filePath, fd, stats);
+  const named = /[?&]v=([\w-]+)$/.exec(req.url || '');
   // Typed by the file sent, not by the name asked for: with nosniff the type is binding, so a `.js` name that is a link to another kind of file
   // in the repo is not run as a script (and a file that is not a link has one name, so the two agree)
-  const headers = { 'Content-Type': mime(filePath), 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff', ...(etag ? { ETag: etag } : {}) };
+  const headers = { 'Content-Type': mime(filePath), 'Cache-Control': named && etag === `W/"${named[1]}"` ? FOREVER : 'no-cache', 'X-Content-Type-Options': 'nosniff', ...(etag ? { ETag: etag } : {}) };
   if (etag && matchesEtag(req.headers['if-none-match'], etag)) {
     fs.closeSync(fd);
     res.writeHead(304, headers);

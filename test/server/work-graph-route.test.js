@@ -176,6 +176,72 @@ describe('GET /api/forge/work-graph', () => {
     expect(refreshed.headers.etag).toBe(first.headers.etag);
   });
 
+  describe('an answer more than a minute old', () => {
+    const LISTS = `GET ${GH}/pulls?state=open&sort=created&direction=desc&per_page=100`;
+    const URL_ = '/api/forge/work-graph';
+    /** Holds the forge's answer for the open pull requests until `go`, which says how it is answered */
+    const hold = (answer) => { let go; const held = new Promise((r) => { go = () => r(undefined); }); state.override[LISTS] = async () => { await held; return answer; }; return { go }; };
+    const one = { body: recordings('github')['GET /repos/owner/name/pulls?state=open&sort=created&direction=desc&per_page=100'].body.slice(0, 1) };
+
+    it('is served at once, without an ETag, saying it is being read again; `wait=1` waits for that read, and the forge is asked once', async () => {
+      const cookie = await signIn();
+      const first = await raw(srv.port, 'GET', URL_, { cookie });
+      expect(first.json.refreshing).toBeUndefined();
+      clock += 120_000;
+      const forge = hold(one);
+      const lists = asked('/pulls?state=open').length;
+      const old = await raw(srv.port, 'GET', URL_, { cookie, 'if-none-match': first.headers.etag }); // the forge has not answered yet
+      expect(old.status).toBe(200);
+      expect(old.json).toMatchObject({ refreshing: true, at: first.json.at, nodes: first.json.nodes });
+      expect(old.headers.etag).toBeUndefined();
+      const other = await raw(srv.port, 'GET', URL_, { cookie }); // a second tab
+      expect(other.json.refreshing).toBe(true);
+      const waited = raw(srv.port, 'GET', `${URL_}?wait=1`, { cookie });
+      forge.go();
+      const fresh = await waited;
+      expect(fresh.json.refreshing).toBeUndefined();
+      expect(fresh.json.at).not.toBe(first.json.at);
+      expect(fresh.headers.etag).toMatch(/^"[0-9a-f]{20}"$/);
+      expect(fresh.json.nodes.length).toBeLessThan(first.json.nodes.length);
+      expect(asked('/pulls?state=open')).toHaveLength(lists + 1);
+      const kept = await raw(srv.port, 'GET', URL_, { cookie });
+      expect(kept.headers.etag).toBe(fresh.headers.etag);
+      expect(asked('/pulls?state=open')).toHaveLength(lists + 1);
+    });
+
+    it('is not put back by a read that began before a Refresh: what the Refresh read stays', async () => {
+      const cookie = await signIn();
+      await raw(srv.port, 'GET', URL_, { cookie });
+      clock += 120_000;
+      const behind = hold(one);
+      await raw(srv.port, 'GET', URL_, { cookie });
+      const waited = raw(srv.port, 'GET', `${URL_}?wait=1`, { cookie });
+      while (!asked('/pulls?state=open').length) await new Promise((r) => setTimeout(r, 5));
+      delete state.override[LISTS];
+      clock += 1000;
+      const refreshed = await raw(srv.port, 'GET', URL_, { cookie, 'cache-control': 'no-cache' });
+      behind.go();
+      await waited;
+      const kept = await raw(srv.port, 'GET', URL_, { cookie });
+      expect(kept.json.nodes).toEqual(refreshed.json.nodes);
+      expect(kept.headers.etag).toBe(refreshed.headers.etag);
+    });
+
+    it('is served with why it is old when the forge is away and the page waits', async () => {
+      const cookie = await signIn();
+      const first = await raw(srv.port, 'GET', URL_, { cookie });
+      clock += 120_000;
+      const limited = () => ({ status: 403, headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(Math.floor(Date.now() / 1000) + 600) }, body: { message: 'API rate limit exceeded' } });
+      for (const k of ['pulls?state=open&sort=created&direction=desc&per_page=100', 'pulls?state=closed&sort=updated&direction=desc&per_page=100', 'issues?state=open&sort=created&direction=desc&per_page=100', 'actions/runs?per_page=100']) state.override[`GET ${GH}/${k}`] = limited;
+      state.override[CLOSED_ISSUES] = limited;
+      expect((await raw(srv.port, 'GET', URL_, { cookie })).json.refreshing).toBe(true);
+      const waited = await raw(srv.port, 'GET', `${URL_}?wait=1`, { cookie });
+      expect(waited.status).toBe(200);
+      expect(waited.json).toMatchObject({ stale: expect.any(String), nodes: first.json.nodes });
+      expect(waited.json.refreshing).toBeUndefined();
+    });
+  });
+
   it('a source failing is a line in problems, not a 500; the forge rate-limited with nothing read is the 429 of the other routes', async () => {
     const cookie = await signIn();
     state.override[`GET ${GH}/issues?state=open&sort=created&direction=desc&per_page=100`] = () => ({ status: 502, body: { message: 'Bad Gateway' } });

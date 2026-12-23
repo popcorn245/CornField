@@ -47,10 +47,10 @@ export const SPEC_LOOKS = [
 ];
 
 /**
- * @param {{ repoFiles: Record<string, string>, slugs: string[], port: number, runner?: 'online'|'offline'|'none', dataDir: string, delayMs?: number }} opts
- *   `repoFiles` maps a repo path to its text (the generated repo's files: the proposals and their mockups are served from it)
+ * @param {{ repoFiles: Record<string, string>, slugs: string[], port: number, runner?: 'online'|'offline'|'none', dataDir: string, delayMs?: number, busy?: { nodes: { file?: string }[] } | null }} opts
+ *   `repoFiles` maps a repo path to its text (the generated repo's files: the proposals and their mockups are served from it); `busy`, the repo's map, adds the work of a busy repo (`busyWork`)
  */
-export async function startForgeWorld({ repoFiles, slugs, port, runner = 'online', dataDir, delayMs = 0 }) {
+export async function startForgeWorld({ repoFiles, slugs, port, runner = 'online', dataDir, delayMs = 0, busy = null }) {
   const base = recordings('github');
   const rich = slugs.filter((s) => /^01\d\d-/.test(s));
   const specs = rich.map((slug, i) => ({ slug, n: SPEC_PR_FIRST + i, sha: sha(slug) }));
@@ -76,6 +76,7 @@ export async function startForgeWorld({ repoFiles, slugs, port, runner = 'online
     comments.set(sp.n, [{ id: nextComment++, user: user(MAINTAINER), body, html_url: `https://github.example.com/${REPO}/issues/${sp.n}#issuecomment-${nextComment - 1}`, created_at: at, updated_at: at }]);
   });
   let touchRunner = () => {};
+  const extra = busy ? busyWork(busy, user) : null;
 
   // `delayMs`: every answer of the forge waits this long (a real repo's forge takes 100 to 200 ms a request); GET /__rig/delay?ms=150 sets it at run time
   const dispatch = async (key, req) => {
@@ -137,11 +138,13 @@ export async function startForgeWorld({ repoFiles, slugs, port, runner = 'online
     if (method === 'GET' && rest === `/repos/${REPO}`) return base[`GET /repos/${REPO}`];
     let m;
     if (method === 'GET' && (m = /^\/repos\/[^/]+\/[^/]+\/collaborators\/([^/]+)\/permission$/.exec(rest))) return { body: { permission: 'write', role_name: m[1] === MAINTAINER ? 'maintain' : 'read', user: { login: m[1] } } };
+    const more = extra && method === 'GET' ? extra(rest, url) : null;
+    if (more) return more;
     // pull requests: the recorded ones, and one spec PR per rich proposal
     if (method === 'GET' && rest === `/repos/${REPO}/pulls`) {
       const state_ = url.searchParams.get('state');
       const old = base[`GET /repos/${REPO}/pulls?state=${state_ === 'closed' ? 'closed' : 'open'}&sort=created&direction=desc&per_page=100`]?.body || [];
-      return { body: state_ === 'closed' ? old : [...specs.map(pullOf), ...old] };
+      return { body: state_ === 'closed' ? [...old, ...(extra ? extra.closed : [])] : [...specs.map(pullOf), ...old, ...(extra ? extra.open : [])] };
     }
     if ((m = new RegExp(`^/repos/${REPO}/pulls/(\\d+)(/files|/commits)?$`).exec(rest)) && method === 'GET') {
       const spec = specs.find((s) => s.n === Number(m[1]));
@@ -220,6 +223,42 @@ export async function startForgeWorld({ repoFiles, slugs, port, runner = 'online
   const timer = setInterval(() => { if (state.runner === 'online') setRunner(); }, 20_000);
   timer.unref();
   return { forge, specs, close: async () => { clearInterval(timer); await forge.close(); } };
+}
+
+/** How much work `busyWork` adds: a team's fortnight */
+export const BUSY = Object.freeze({ open: 30, merged: 50, issues: 100, files: 6 });
+
+/**
+ * The work of a busy repo, beside the rig's own: open pull requests, ones merged in the last fortnight, and issues, each pull request changing files the big map holds. Always the same.
+ * Answers `(rest, url) => answer | null` for its own pull requests, their files, checks and comments, and for the issue lists; `open` and `closed` are its pull requests.
+ */
+function busyWork(map, user) {
+  const mapped = map.nodes.map((n) => n.file).filter((f) => typeof f === 'string' && f);
+  const pull = (n, i, merged) => ({
+    number: n, title: `${merged ? 'Merged' : 'Open'} work ${i + 1}`, body: `Closes #${1000 + i}`, state: merged ? 'closed' : 'open', draft: false, user: user('agent-four'), labels: [], head: { ref: `work/${n}`, sha: sha(`busy-${n}`) },
+    base: { ref: 'main', sha: sha('main') }, html_url: `https://github.example.com/${REPO}/pull/${n}`, created_at: minutesAgo(3000 + i), updated_at: minutesAgo(60 + i * 10), merged_at: merged ? minutesAgo(60 + i * 10) : null, closed_at: merged ? minutesAgo(60 + i * 10) : null, merge_commit_sha: merged ? sha(`merged-${n}`) : null,
+  });
+  const open = Array.from({ length: BUSY.open }, (_, i) => pull(500 + i, i, false));
+  const closed = Array.from({ length: BUSY.merged }, (_, i) => pull(700 + i, BUSY.open + i, true));
+  const issues = Array.from({ length: BUSY.issues }, (_, i) => ({ number: 1000 + i, title: `Issue ${i + 1} of a busy repo`, body: 'What is wrong, and what would be right.', state: 'open', user: user('agent-four'), labels: [], comments: 0, html_url: `https://github.example.com/${REPO}/issues/${1000 + i}`, created_at: minutesAgo(5000 + i), updated_at: minutesAgo(200 + i), closed_at: null }));
+  const byNumber = new Map([...open, ...closed].map((p) => [p.number, p]));
+  const bySha = new Set(open.map((p) => p.head.sha));
+  const answer = (rest, url) => {
+    let m;
+    if ((m = new RegExp(`^/repos/${REPO}/pulls/(\\d+)(/files)?$`).exec(rest)) && byNumber.has(Number(m[1]))) {
+      const n = Number(m[1]);
+      if (!m[2]) return { body: { ...byNumber.get(n), mergeable: true, mergeable_state: 'clean', merged: n >= 700 } };
+      return { body: Array.from({ length: Math.min(BUSY.files, mapped.length) }, (_, i) => ({ sha: `b${i}`, filename: mapped[(n * 7 + i * 13) % mapped.length], status: 'modified', additions: 4, deletions: 2, changes: 6 })) };
+    }
+    if ((m = new RegExp(`^/repos/${REPO}/commits/([0-9a-f]{40})/(check-runs|status)$`).exec(rest)) && bySha.has(m[1])) {
+      return { body: m[2] === 'status' ? { state: 'success', statuses: [], total_count: 0 } : { total_count: 1, check_runs: [{ id: 90, name: 'test', status: 'completed', conclusion: 'success', html_url: null, app: { slug: 'github-actions' } }] } };
+    }
+    if (rest === `/repos/${REPO}/issues` && url.searchParams.get('state') === 'open') {
+      return { body: [...(recordings('github')[`GET /repos/${REPO}/issues?state=open&sort=created&direction=desc&per_page=100`]?.body || []), ...issues] };
+    }
+    return null;
+  };
+  return Object.assign(answer, { open, closed });
 }
 
 /** One run in each state, about issues and the spec PRs: written as the server writes them, before it starts */

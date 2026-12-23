@@ -51,6 +51,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "check": "node cli/cornfield.js validate && vitest run",
+    "bench": "node test/bench/work.mjs",
     "serve": "node cli/cornfield.js serve",
     "sync": "node cli/cornfield.js sync",
     "validate": "node cli/cornfield.js validate",

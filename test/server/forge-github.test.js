@@ -336,6 +336,24 @@ describe('what the adapters share', () => {
     expect(canRerun(null)).toBe(false);
   });
 
+  it('has at most `maxInFlight` requests on their way at once; the rest wait, a failure gives up its turn, and the wait is not in the time limit', async () => {
+    let now = 0;
+    let most = 0;
+    const doFetch = async (url, { signal }) => {
+      most = Math.max(most, ++now);
+      try {
+        await new Promise((resolve, reject) => { const t = setTimeout(resolve, 40); signal.addEventListener('abort', () => { clearTimeout(t); reject(signal.reason); }); });
+        if (String(url).endsWith('/bad')) throw new Error('socket hang up');
+        return new Response('{}', { headers: { 'content-type': 'application/json' } });
+      } finally { now--; }
+    };
+    const client = createClient({ forge: 'GitHub', apiUrl: 'https://api.github.com', fetch: doFetch, maxInFlight: 2, timeoutMs: 1000 });
+    const got = await Promise.allSettled(['a', 'bad', 'bad', 'b', 'c', 'd'].map((p) => client.request('GET', p, { what: p })));
+    expect(got.map((r) => r.status)).toEqual(['fulfilled', 'rejected', 'rejected', 'fulfilled', 'fulfilled', 'fulfilled']);
+    expect(most).toBe(2);
+    expect(now).toBe(0);
+  });
+
   it('fileBytes refuses a file whose Content-Length is over the limit, without reading it', async () => {
     let read = false;
     const stream = new ReadableStream({ pull(c) { read = true; c.enqueue(new Uint8Array(10)); } }, { highWaterMark: 0 });

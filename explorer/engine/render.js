@@ -226,11 +226,19 @@ export function createMap(inst, opts = {}) {
   //  When to draw (frame.js has the rules): on demand, not on a timer
   // -------------------------------------------------------------------------
   let drawnVersion = -1;
+  let covered = false;
+  /** Something opaque lies over the whole map (the Work inbox): what would be drawn under it is not, and no packet moves, until it is gone; then the map is drawn as it is now */
+  function setCovered(on) {
+    if (covered === on) return;
+    covered = on;
+    if (!on) render();
+  }
 
   function paint() {
     if (!state.canvas) return;
     const scene = getScene();
     drawnVersion = scene.version;
+    if (covered) { paintHooks.forEach((fn) => fn(scene, state.camera)); return; }
     getRenderer().draw(scene, state.camera, performance.now());
     // The labels repaint only when the camera, the scene or the size changed, never on a packet frame
     const labels = getLabelLayer();
@@ -271,7 +279,7 @@ export function createMap(inst, opts = {}) {
 
   const scheduler = createFrameScheduler({
     draw: paint,
-    packetsVisible: () => !!state.canvas && packetsOnScreen(getScene(), state.camera, state.width, state.height),
+    packetsVisible: () => !covered && !!state.canvas && packetsOnScreen(getScene(), state.camera, state.width, state.height),
     isHidden: () => inst.hidden(),
     tickClients: (t) => { let more = false; frameClients.forEach((c) => { c.tick(t); if (c.wants()) more = true; }); return more; },
     clientsWant: () => [...frameClients].some((c) => c.wants()),
@@ -349,6 +357,7 @@ export function createMap(inst, opts = {}) {
     setHoverNode,
     onPaint,
     render,
+    setCovered,
     renderNow,
     addFrameClient,
     /** Runs `job` at the start of the next frame, once however often it is queued, then draws (unless `{ draw: false }`): input.js coalesces pointer events with it */

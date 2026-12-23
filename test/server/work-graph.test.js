@@ -288,7 +288,7 @@ describe('what it costs and keeps', () => {
     expect(count(s.forge, 'pullFiles')).toBe(0);
     expect(count(s.forge, 'file')).toBe(0);
     expect(count(s.forge, 'comments')).toBe(0); // no thread has moved
-    expect(commentsCold).toBe(3); // the two threads, and the spec PR's review state (kept five minutes per head)
+    expect(commentsCold).toBe(2); // the two threads, one of them the spec PR's conversation, which its review state reads too: asked for once
     expect(second).toEqual(first);
     // the lists are asked again each time
     expect(count(s.forge, 'pulls')).toBe(2);

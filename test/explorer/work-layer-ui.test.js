@@ -42,28 +42,31 @@ const GRAPH = {
 };
 const $ = (id) => document.getElementById(id);
 const POLL = 60_000;
+let draws = 0; // calls made on the map's canvas
 
 /** A fake server: the work graph answers at once, or is held until `release` (each held request in turn), or fails with `fail` */
 function fakeServer() {
   const reads = [];
   const held = [];
-  const opts = { hold: false, fail: null };
+  const opts = { hold: false, fail: null, answer: (_wait) => GRAPH };
+  const asked = [];
   const json = (status, data) => ({ ok: status < 400, status, headers: new Headers(), json: async () => structuredClone(data) });
   vi.stubGlobal('fetch', vi.fn(async (url) => {
     const u = new URL(url, 'http://localhost');
     if (u.pathname !== '/api/forge/work-graph') return json(404, { ok: false, error: 'No such thing.', code: 'not-found' }); // the lists and a piece's detail: not what is tested here
     reads.push(Date.now());
+    asked.push(u.search);
     if (opts.fail) return json(opts.fail, { ok: false, error: 'No.' });
-    if (opts.hold) return new Promise((resolve) => held.push(() => resolve(json(200, GRAPH))));
-    return json(200, GRAPH);
+    if (opts.hold) return new Promise((resolve) => held.push(() => resolve(json(200, opts.answer(u.searchParams.has('wait'))))));
+    return json(200, opts.answer(u.searchParams.has('wait')));
   }));
-  return { reads, opts, release: () => held.splice(0).forEach((f) => f()), held };
+  return { reads, asked, opts, release: () => held.splice(0).forEach((f) => f()), held };
 }
 const settle = async () => { for (let i = 0; i < 20; i++) await vi.advanceTimersByTimeAsync(0); };
 
 function mount() {
   document.body.innerHTML = body;
-  const ctx = new Proxy({}, { get: (_t, k) => (k === 'measureText' ? (t) => ({ width: t.length * 6 }) : () => {}), set: () => true });
+  const ctx = new Proxy({}, { get: (_t, k) => (k === 'measureText' ? (t) => ({ width: t.length * 6 }) : () => { draws++; }), set: () => true });
   const canvas = $('graph-canvas');
   canvas.getContext = () => ctx;
   Object.defineProperty(canvas.parentElement, 'clientWidth', { value: 1000, configurable: true });
@@ -177,6 +180,65 @@ describe('one read and one poll (spec 0012 D4)', () => {
   });
 });
 
+describe('an old answer, the forge being read behind it (`refreshing`)', () => {
+  const NEWER = { ...GRAPH, nodes: [...GRAPH.nodes, { id: 'issue:9', kind: 'issue', stage: 'talk', title: 'New since', state: 'open', open: true, waiting: false, number: 9, updated: '2026-11-12T10:00:00Z' }] };
+  const old = { ...GRAPH, refreshing: true };
+  const row = (id) => document.querySelector(`[data-corn="inbox"] [data-corn="row"][data-id="${id}"]`);
+  const open = async (id = null) => { pageInstance().emit('work:open', { id }); await settle(); };
+
+  it('is drawn at once, and the new one, waited for with `?wait=1`, takes its place', async () => {
+    const server = fakeServer();
+    let go;
+    const arrived = new Promise((r) => { go = r; });
+    const base = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn(async (url, init) => { if (String(url).includes('wait=1')) await arrived; return base(url, init); }));
+    server.opts.answer = (wait) => (wait ? NEWER : old);
+    mount();
+    await open();
+    expect(row('issue:3')).not.toBe(null);
+    expect(row('issue:9')).toBe(null);
+    expect(state.work.updating).toBe(true);
+    go(undefined);
+    await settle();
+    expect(server.asked).toEqual(['', '?wait=1']);
+    expect(row('issue:9')).not.toBe(null);
+    expect(state.work.updating).toBe(false);
+  });
+
+  it('is left as drawn when the new one says the same', async () => {
+    const server = fakeServer();
+    server.opts.answer = (wait) => (wait ? GRAPH : old);
+    mount();
+    await open();
+    const { nodes } = state.work;
+    await vi.advanceTimersByTimeAsync(POLL);
+    await settle();
+    expect(server.asked).toEqual(['', '?wait=1', '', '?wait=1']);
+    expect(state.work.nodes).toBe(nodes);
+    expect(state.work.updating).toBe(false);
+  });
+
+  it('a piece of work the old answer does not have is looked for in the new one', async () => {
+    const server = fakeServer();
+    server.opts.answer = (wait) => (wait ? NEWER : old);
+    mount();
+    await open('issue:9');
+    expect(state.selectedNode && state.selectedNode.id).toBe('issue:9');
+  });
+
+  it('says so when the new one cannot be had, and keeps the old one', async () => {
+    const server = fakeServer();
+    const base = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn(async (url, init) => { if (String(url).includes('wait=1')) throw new TypeError('Failed to fetch'); return base(url, init); }));
+    server.opts.answer = () => old;
+    mount();
+    await open();
+    expect(row('issue:3')).not.toBe(null);
+    expect(state.work.lastError).toContain('Could not update the work');
+    expect(state.work.updating).toBe(false);
+  });
+});
+
 describe('the node panel follows the layer', () => {
   it('shows Open work on the selected node when the layer comes on, and takes it away when it goes off, without the node chosen again', async () => {
     fakeServer();
@@ -284,6 +346,59 @@ describe('the Work inbox (spec 0016)', () => {
     key('j', inbox().querySelector('[data-id="issue:3"] [data-inbox-open]'));
     await settle();
     expect(state.selectedNode && state.selectedNode.id).toBe('pull:7');
+  });
+
+  it('a selection moves the mark on the rows that are there: none is made again', async () => {
+    fakeServer();
+    mount();
+    pageInstance().emit('work:open', { id: null });
+    await settle();
+    press(inbox().querySelector('[data-inbox-group="motion"]'));
+    const els = () => [...inbox().querySelectorAll('[data-corn="row"]')];
+    const before = els();
+    const mark = () => els().map((el) => [el.classList.contains('is-selected'), el.querySelector('[data-inbox-open]').getAttribute('aria-current'), el.querySelector('[data-inbox-open]').tabIndex]);
+    expect(mark()).toEqual([[false, null, 0], [false, null, -1]]);
+    press(inbox().querySelector('[data-id="pull:7"]'));
+    await settle();
+    expect(mark()).toEqual([[false, null, -1], [true, 'true', 0]]);
+    press(inbox().querySelector('[data-id="issue:3"]'));
+    await settle();
+    expect(mark()).toEqual([[true, 'true', 0], [false, null, -1]]);
+    els().forEach((el, i) => expect(el).toBe(before[i]));
+  });
+
+  it('asks ahead for the pull request the pointer rests on, once, and for nothing a pointer passes over', async () => {
+    fakeServer();
+    mount();
+    pageInstance().emit('work:open', { id: null });
+    await settle();
+    press(inbox().querySelector('[data-inbox-group="motion"]'));
+    const detail = () => vi.mocked(globalThis.fetch).mock.calls.filter(([u]) => /\/pulls\/7$/.test(String(u))).length;
+    const over = (id) => inbox().querySelector(`[data-id="${id}"]`).dispatchEvent(new Event('pointerover', { bubbles: true }));
+    over('pull:7');
+    await vi.advanceTimersByTimeAsync(40);
+    over('issue:3');
+    await vi.advanceTimersByTimeAsync(400);
+    expect(detail()).toBe(0);
+    over('pull:7');
+    await vi.advanceTimersByTimeAsync(400);
+    expect(detail()).toBe(1);
+  });
+
+  it('nothing is drawn on the map under the queue; the map is drawn when it is gone', async () => {
+    fakeServer();
+    mount();
+    pageInstance().emit('work:open', { id: null });
+    await settle();
+    const frames = async () => { for (let i = 0; i < 3; i++) await new Promise((r) => requestAnimationFrame(r)); };
+    await frames();
+    draws = 0;
+    render.render();
+    await frames();
+    expect(draws).toBe(0);
+    key('g');
+    await frames();
+    expect(draws).toBeGreaterThan(0);
   });
 
   it('G and the Graph button switch to the lanes, remembered; Waiting on you is back with them (D1)', async () => {

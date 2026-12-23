@@ -21,7 +21,7 @@ function reach(entry, dynamic = false, seen = new Set(), holder = false) {
   if (seen.has(entry)) return seen;
   seen.add(entry);
   const text = readFileSync(join(dist, entry), 'utf8');
-  const pattern = dynamic ? /(?:from|import)\s*\(?\s*["']\.\/?((?:chunks\/)?[\w.-]+\.js)["']/g : /(?:from|import)\s*["']\.\/?((?:chunks\/)?[\w.-]+\.js)["']/g;
+  const pattern = dynamic ? /(?:from|import)\s*\(?\s*["'`]\.\/?((?:chunks\/)?[\w.-]+\.js)["'`]/g : /(?:from|import)\s*["'`]\.\/?((?:chunks\/)?[\w.-]+\.js)["'`]/g;
   for (const m of text.matchAll(pattern)) {
     const next = m[1].startsWith('chunks/') || m[1].includes('/') ? m[1] : (entry.startsWith('chunks/') ? `chunks/${m[1]}` : m[1]);
     // What a `src` brings is the load and its states, not the proposal a scope holds: that chunk is loaded when a scope is given a proposal (pieces/scope.js), which a map is not

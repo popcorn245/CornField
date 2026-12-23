@@ -12,6 +12,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { CORNFIELD, SAMPLE, freePort } from '../helpers.js';
 
@@ -89,11 +90,32 @@ describe('cornfield serve', () => {
     const res = await get(port, '/');
     const csp = res.headers['content-security-policy'];
     expect(csp).toMatch(/default-src 'self'/);
-    expect(csp).toMatch(/script-src 'self'(;|$)/);
+    const map = /<script type="importmap">([\s\S]*?)<\/script>/.exec(res.body)[1];
+    expect(csp).toContain(`script-src 'self' 'sha256-${createHash('sha256').update(map).digest('base64')}';`);
+    expect(res.body.match(/<script(?![^>]* src=)/g)).toHaveLength(1);
     expect(csp).toMatch(/frame-ancestors 'none'/);
     expect(res.headers['x-frame-options']).toBe('DENY');
     expect(res.body).not.toContain('<!--@importmap-->');
     expect(res.body).toMatch(/<title>Acme home · cornfield<\/title>/);
+  });
+
+  it('names each of its own files at its version, which the browser keeps for good, and asks for every module the page starts with at once', async () => {
+    const { body } = await get(port, '/');
+    const { imports } = JSON.parse(/<script type="importmap">([\s\S]*?)<\/script>/.exec(body)[1]);
+    const preload = [...body.matchAll(/<link rel="modulepreload" href="([^"]+)"/g)].map((m) => m[1]);
+    expect(preload[0]).toBe(imports['/explorer/main.js']);
+    expect(body).toContain(`<script type="module" src="${preload[0]}">`);
+    expect(preload.length).toBeGreaterThan(100);
+    for (const url of ['/explorer/work-view.js', '/explorer/pieces/inbox.js', '/core/text.js']) expect(preload, url).toContain(imports[url]);
+    const links = [...body.matchAll(/<link rel="stylesheet" href="([^"]+)"/g)].map((m) => m[1]);
+    expect(links.length).toBeGreaterThan(15);
+    for (const url of [...Object.values(imports), ...links]) {
+      expect(url).toMatch(/\?v=[\w-]{22}$/);
+      const res = await get(port, url);
+      expect([url, res.status, res.headers['cache-control']]).toEqual([url, 200, 'private, max-age=31536000, immutable']);
+    }
+    // without the version, or with another one (a page open since before an update), the file is asked for every time as before
+    for (const url of ['/explorer/main.js', '/explorer/main.js?v=AAAAAAAAAAAAAAAAAAAAAA', `/explorer/main.js?v=${'A'.repeat(500)}`]) expect((await get(port, url)).headers['cache-control'], url).toBe('no-cache');
   });
 
   it('serves every module the page\'s module graph reaches, and nothing it imports is outside this origin', async () => {

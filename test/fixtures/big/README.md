@@ -4,7 +4,7 @@ A generated repo at the scale of a big real one (922 nodes, 3,632 edges, 19 type
 
 - `make.js`: `node test/fixtures/big/make.js --out <dir> [--seed 245] [--theme retro]` writes a servable repo, deterministic for a seed. `--from <topology dir>` builds the same kind of repo (config, stubs for every cited path, the proposals) from **any** topology folder (`topology.json`, plus `topology.cloud.json` and `topology.personas.json` when there are any), reading it and never changing it. Proposals are picked from the topology they are made for and name nothing of their own.
 - `serve.js`: generates and serves, or serves a repo you made.
-- `forge.js`: the fake GitHub, the sign-in and the seeded runs behind `--forge`.
+- `forge.js`: the fake GitHub, the sign-in and the seeded runs behind `--forge`, and a busy repo's worth of work beside them with `--busy` (`npm run bench` measures the page and the Work view on it).
 - `../themes/retro/`: the `retro` brand theme. `--theme retro` wires it into the config (`theme: { css, fonts, fontHosts }` and `brand: { logo, wordmark, favicon, appName: 'Arcade' }`).
 
 ## One command each

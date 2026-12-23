@@ -96,6 +96,9 @@ export default defineConfig({
     rolldownOptions: {
       preserveEntrySignatures: 'allow-extension', // (the group of the review's sections leaves its dependencies where they are: includeDependenciesRecursively: false needs it)
       output: {
+        // Vite leaves the line breaks and indents in an ES library, for a bundler that shakes it by its `/* @__PURE__ */` marks. These files register tags
+        // (`sideEffects`), so there is nothing to shake, and a browser reads them as they are
+        minify: true,
         // A chunk is named after its first module, so the engine every component shares would be `_corn-default-tokens-…` (the tokens are its first
         // module): it is named for what it is
         chunkFileNames: (chunk) => (chunk.moduleIds.some((id) => id.includes('corn-default-tokens')) ? 'chunks/engine-[hash].js' : 'chunks/[name]-[hash].js'),

@@ -16,6 +16,7 @@
  *   node test/fixtures/big/serve.js --forge --port 3403 [--runner offline]   the same, with sign-in against a fake GitHub: sign in as a maintainer
  *     (open /auth/start), PRs, issues, threads, checks, a spec PR per rich proposal, and runs in every state (forge.js)
  *   node test/fixtures/big/serve.js --forge --port 3403 --forge-delay 150   every answer of the fake forge waits 150 ms (a real repo's work graph takes seconds to read cold); GET <forge origin>/__rig/delay?ms=0 changes it
+ *   node test/fixtures/big/serve.js --forge --busy --port 3403   with a busy repo's work beside the rig's own: 30 open pull requests, 50 merged lately, 100 issues (forge.js `BUSY`; npm run bench uses it)
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -109,7 +110,7 @@ async function main() {
   let env = rigEnv();
   if (flags.forge) {
     const forgePort = flags['forge-port'] && flags['forge-port'] !== true ? Number(flags['forge-port']) : port + 100;
-    world = await startForgeWorld({ repoFiles: readRepoFiles(repo), slugs: made.proposals, port: forgePort, runner: ['offline', 'none'].includes(flags.runner) ? flags.runner : 'online', dataDir: data, delayMs: Number(flags['forge-delay']) > 0 ? Number(flags['forge-delay']) : 0 });
+    world = await startForgeWorld({ repoFiles: readRepoFiles(repo), slugs: made.proposals, port: forgePort, runner: ['offline', 'none'].includes(flags.runner) ? flags.runner : 'online', dataDir: data, busy: flags.busy ? made.topology : null, delayMs: Number(flags['forge-delay']) > 0 ? Number(flags['forge-delay']) : 0 });
     serverConfig = { ...serverConfig, agents: { ...serverConfig.agents, maxOpen: 10, transport: 'pull', ...(flags.trigger ? { profiles: ['claude'], on: { 'spec.approved': { kind: 'code', profile: 'claude' } } } : {}) }, forge: { type: 'github', url: world.forge.url, repo: REPO }, ...(flags.lands ? { approveLands: true } : {}), publicUrl: publicUrlOf(flags.public, port) };
     env = { ...env, ...SIGN_IN_ENV };
   }

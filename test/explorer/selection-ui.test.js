@@ -21,6 +21,7 @@ import { initKeyboard, resetKeyboardForTests, frameThem } from '../../explorer/k
 // @ts-expect-error plain JS modules, no declarations
 import { stopFlight, tickFlight } from '../../explorer/fly.js';
 import { explorerPage } from '../helpers.js';
+import { withQuickStyles } from './quick-styles.js';
 
 const page = explorerPage({ pieces: ['map'] });
 const body = /<body>([\s\S]*)<\/body>/.exec(page)[1].replace(/<script[\s\S]*?<\/script>/g, '');
@@ -188,7 +189,7 @@ describe('accessibility (axe)', () => {
     $('drawer-lines').querySelector('[data-lines-kind="ownership"]').click(); // a chip pressed: its list is open too
     expect($('drawer-lines').querySelector('[data-corn="lines-switch"]')).not.toBeNull();
     expect($('edge-key').querySelectorAll('svg[data-corn="swatch"]').length).toBeGreaterThan(5);
-    const r = await axe.run({ include: [['#drawer-lines'], ['#edge-key']] }, { resultTypes: ['violations'], runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'] }, rules: { 'color-contrast': { enabled: false } } });
+    const r = await withQuickStyles(() => axe.run({ include: [['#drawer-lines'], ['#edge-key']] }, { resultTypes: ['violations'], runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'] }, rules: { 'color-contrast': { enabled: false } } }));
     expect(r.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(' ')}`)).toEqual([]);
   });
 });

@@ -12,6 +12,8 @@
 
 /** How long one request may take, in milliseconds */
 export const REQUEST_TIMEOUT_MS = 15_000;
+/** The most requests one client has on their way at once; the rest wait their turn (GitHub allows 100 at a time; a small self-hosted forge is asked for less, by its adapter) */
+export const MAX_IN_FLIGHT = 48;
 /** The most pages one listing follows (at 100 a page, 5000 items), so a runaway `next` cannot loop */
 export const MAX_PAGES = 50;
 /** The most bytes `fileBytes` reads of one file unless it is told otherwise (5 MB) */
@@ -173,13 +175,20 @@ export function retryAfterOnly(headers) {
  *   readRateLimit?: (headers: Headers) => RateLimit,
  *   fetch?: typeof fetch,
  *   timeoutMs?: number,
+ *   maxInFlight?: number,
  * }} opts `forge` is the name in words ("GitHub"); `apiUrl` the API's root; `token` the signed-in user's own;
  *   `authScheme` 'Bearer' (GitHub) or 'token' (Forgejo); `headers` go with every request
  */
-export function createClient({ forge, apiUrl, token = null, authScheme = 'Bearer', headers = {}, readRateLimit = retryAfterOnly, fetch: doFetch = globalThis.fetch, timeoutMs = REQUEST_TIMEOUT_MS }) {
+export function createClient({ forge, apiUrl, token = null, authScheme = 'Bearer', headers = {}, readRateLimit = retryAfterOnly, fetch: doFetch = globalThis.fetch, timeoutMs = REQUEST_TIMEOUT_MS, maxInFlight = MAX_IN_FLIGHT }) {
   const base = new URL(apiUrl.endsWith('/') ? apiUrl : `${apiUrl}/`);
   /** @type {RateLimit | null} */
   let lastRate = null;
+  let inFlight = 0;
+  /** @type {(() => void)[]} */
+  const waiting = [];
+  /** A turn to ask: at once while fewer than `maxInFlight` are on their way, else when one ends. The time limit of a request starts with its turn */
+  const turn = () => { if (inFlight < maxInFlight) { inFlight++; return null; } return new Promise((resolve) => { waiting.push(() => resolve(undefined)); }); };
+  const done = () => { const next = waiting.shift(); if (next) next(); else inFlight--; };
 
   const urlOf = (pathOrUrl) => {
     const url = new URL(pathOrUrl.replace(/^\//, ''), base);
@@ -205,6 +214,7 @@ export function createClient({ forge, apiUrl, token = null, authScheme = 'Bearer
     let res;
     let text;
     let buffer = null;
+    await turn();
     try {
       res = await doFetch(url, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body), redirect: 'manual', signal: AbortSignal.timeout(timeoutMs) });
       // Only a 2xx is the file: any other answer is the forge's own (small) words, read as text for its message
@@ -216,7 +226,7 @@ export function createClient({ forge, apiUrl, token = null, authScheme = 'Bearer
       if (err instanceof ForgeError) throw err;
       const timedOut = err?.name === 'TimeoutError';
       throw new ForgeError(`${forge} did not answer${timedOut ? ` within ${plural(Math.max(1, Math.round(timeoutMs / 1000)), 'second')}` : ''}; try again in a minute.`, { code: 'unavailable', forge, cause: err });
-    }
+    } finally { done(); }
     lastRate = readRateLimit(res.headers);
     let parsed = null;
     if (text !== '' && !raw && !buffer) {
