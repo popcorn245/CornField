@@ -3437,6 +3437,16 @@
       "r": 20,
       "color": "#14b8a6",
       "desc": "The dotted words (spec 0013 D6): where the page uses a word of the AI coding shelf (core/ai-words.js), the word is marked `data-corn-term=\"<id>\"` and drawn with a dotted underline. (explorer/terms.js)"
+    },
+    {
+      "id": "page-doc-docs-specs-0018-one-dock",
+      "type": "page",
+      "label": "/docs/specs/0018-one-dock",
+      "file": "docs/specs/0018-one-dock.md",
+      "summary": "Spec 0018: One dock (the top bar goes; zoom, search and the review each get one place)",
+      "r": 18,
+      "color": "#38bdf8",
+      "desc": "Spec 0018: One dock (the top bar goes; zoom, search and the review each get one place) (docs/specs/0018-one-dock.md)."
     }
   ],
   "edges": [
@@ -11930,7 +11940,41 @@
       "to": "core-explorer-words-model",
       "dashed": true,
       "label": "imports"
+    },
+    {
+      "from": "app-docs",
+      "to": "page-doc-docs-specs-0018-one-dock"
+    },
+    {
+      "from": "page-doc-docs-specs-0018-one-dock",
+      "to": "page-doc-docs-specs-0012-work-as-a-view",
+      "dashed": true
+    },
+    {
+      "from": "page-doc-docs-specs-0018-one-dock",
+      "to": "page-doc-docs-specs-0015-a-quieter-work-view",
+      "dashed": true
+    },
+    {
+      "from": "page-doc-docs-specs-0018-one-dock",
+      "to": "page-doc-docs-specs-0008-reading-a-big-map",
+      "dashed": true
+    },
+    {
+      "from": "page-doc-docs-specs-0018-one-dock",
+      "to": "page-doc-docs-specs-0006-scenarios-and-personas",
+      "dashed": true
+    },
+    {
+      "from": "page-doc-docs-specs-0018-one-dock",
+      "to": "page-doc-docs-specs-0016-work-inbox",
+      "dashed": true
+    },
+    {
+      "from": "page-doc-docs-specs-0018-one-dock",
+      "to": "page-doc-docs-specs-0013-words",
+      "dashed": true
     }
   ],
-  "updatedAt": "2026-12-07T09:10:45.780Z"
+  "updatedAt": "2026-12-23T16:36:49.718Z"
 }
