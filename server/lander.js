@@ -20,16 +20,16 @@
  *
  *   no sign-in left to land with      left open: sign in to land (nothing else is done; there is no token to comment with)
  *   the PR is closed or merged        done (landed elsewhere, or closed: nothing to say)
- *   its head is not the approved sha  cancelled, "a push after approval" (the approval covered another version)
+ *   its head is not the approved sha  cancelled, "a push after approval" (the approval covered another version). With
+ *                                     `forge.mergeMethod: 'fast-forward-only'` (Forgejo) the approval stands for the new head
+ *                                     when it is the same change, only rebased, whoever rebased it; its checks decide again
  *   a check is red                    left open: <check> failed
  *   another proposal not approved     waits (a PR with several proposals lands only once every one of them is approved by a
  *                                     maintainer at its current SHA-256, `allApproved`). Found at `start`, no landing begins
  *                                     and it says so: a `waiting` audit row, a log line, one comment naming them, and the
  *                                     line above Approve (`waiting`, #301); found at a later look, it waits saying nothing
- *   behind its base                   rebased onto it (`forge.mergeMethod: 'rebase'` only, where the forge can: Forgejo), and the
- *                                     approval stands for the new head when the rebase changed nothing the PR adds or removes;
- *                                     then it waits for that head's checks. A forge that rebases as it merges would otherwise
- *                                     land commits no check ran on, and one that refuses a PR behind its base would land nothing
+ *   behind its base                   with `fast-forward-only`: the forge is asked to rebase it, and the next look finds the new
+ *                                     head (above). So the commit that lands is always one the checks ran on
  *   green, not a draft, mergeable     lands, pinned to the approved sha
  *   the time is up                    left open: timed out
  *
@@ -185,20 +185,17 @@ export function createLander({ config, where, auth, hooks = null, now = Date.now
     }
   }
 
-  /**
-   * Rebases an approved PR that is behind its base, and moves the landing to the new head. True when it did: the look ends there,
-   * and the next one reads the new head's checks and its proposals again.
-   */
-  async function caughtUp(job, forge) {
-    if (mergeMethodOf(config) !== 'rebase') return false;
-    const next = await forge.catchUp(job.pull, job.sha);
-    if (!next) return false;
-    // Cancelled, or approved again, while the forge rebased: that landing is over
-    if (job.over) return true;
+  /** Whether this repo lands only the very commit the checks ran on, so an approved PR behind its base is rebased first */
+  const exact = () => mergeMethodOf(config) === 'fast-forward-only';
+
+  /** The approved PR's head moved: the landing follows it when it is the same change, rebased. True when it did. */
+  async function follows(job, forge, head) {
+    if (!exact() || !(await forge.sameChange(job.pull, job.sha, head))) return false;
+    // Cancelled, or approved again, meanwhile: that landing is over
+    if (job.over || closed) return true;
     const from = job.sha;
-    const to = next.sha.toLowerCase();
-    (await auth.store()).prepare("UPDATE landings SET sha = ? WHERE repo = ? AND pull = ? AND sha = ? AND state = 'pending'").run(to, repo, job.pull, from);
-    job.sha = to;
+    job.sha = head.toLowerCase();
+    (await auth.store()).prepare("UPDATE landings SET sha = ? WHERE repo = ? AND pull = ? AND sha = ? AND state = 'pending'").run(job.sha, repo, job.pull, from);
     await audit(job, { state: 'pending', from }, null, { state: 'pending', why: 'rebased onto its base, waiting for the checks' });
     return true;
   }
@@ -222,12 +219,13 @@ export function createLander({ config, where, auth, hooks = null, now = Date.now
     try {
       const pull = await forge.pull(job.pull);
       if (pull.state !== 'open') return end(job, 'done', `the pull request is ${pull.state}`);
-      if (pull.head.sha.toLowerCase() !== job.sha) {
+      if (pull.head.sha.toLowerCase() !== job.sha && !(await follows(job, forge, pull.head.sha))) {
         return end(job, 'cancelled', 'a push after approval', {
           forge, request: { head: pull.head.sha },
           comment: `Landing on approval was cancelled: a push after approval (the head is now ${pull.head.sha.slice(0, 7)}, not ${job.sha.slice(0, 7)}). \`${job.slug}\` was approved as it was; approve it again to land it.`,
         });
       }
+      if (job.over || closed) return;
       const checks = await forge.checks(pull.head.sha);
       const red = checks.filter((c) => c.state === 'failure' || c.state === 'cancelled');
       if (red.length) return leftOpen(job, red.map((c) => `${oneLine(c.name, NAME_MAX)} ${c.state === 'failure' ? 'failed' : 'was cancelled'}`).join('; '), forge);
@@ -241,7 +239,7 @@ export function createLander({ config, where, auth, hooks = null, now = Date.now
       const method = mergeMethodOf(config);
       if (job.over || closed) return;
       try {
-        if (await caughtUp(job, forge)) return;
+        if (exact() && (await forge.catchUp(job.pull, job.sha))) return;
       } catch (err) {
         return await merging(job, forge, err);
       }
@@ -252,9 +250,9 @@ export function createLander({ config, where, auth, hooks = null, now = Date.now
         landed = await landPull({ forge, config, where, hooks, auth }, job.pull, job.sha, me.login);
       } catch (err) {
         // The base moved between the look and the merge: rebased again, not left open
-        if (err instanceof ForgeError && err.code === 'conflict') {
+        if (exact() && err instanceof ForgeError && err.code === 'conflict') {
           try {
-            if (await caughtUp(job, forge)) return;
+            if (await forge.catchUp(job.pull, job.sha)) return;
           } catch (again) {
             return await merging(job, forge, again);
           }
@@ -286,6 +284,8 @@ export function createLander({ config, where, auth, hooks = null, now = Date.now
       const pull = await forge.pull(job.pull);
       if (pull.state !== 'open') return end(job, 'done', `the pull request is ${pull.state}`);
       if (pull.head.sha.toLowerCase() !== job.sha) {
+        // The next look says whether it is the same change, rebased
+        if (exact()) return;
         return end(job, 'cancelled', 'a push after approval', {
           forge, request: { head: pull.head.sha },
           comment: `Landing on approval was cancelled: a push after approval (the head is now ${pull.head.sha.slice(0, 7)}, not ${job.sha.slice(0, 7)}). \`${job.slug}\` was approved as it was; approve it again to land it.`,

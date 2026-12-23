@@ -50,9 +50,9 @@
  * `mergeAt(n, { sha, method })` in place of `merge`; `wrap` checks the arguments and builds `merge` once for every
  * forge, so the green-only rule cannot differ between them. Green is every check finished green and at least one
  * passed; an adapter may add what its forge knows besides (`readiness(n, sha)`: required checks, a workflow that has not
- * reported yet, conflicts), and `catchUp(n, sha)` where the forge can rebase a pull request that fell behind its base: the
- * new head when the rebase changed nothing the pull request adds or removes, null when it is not behind (or the adapter has
- * no such call), `conflict` otherwise. There is no force-merge and no call that deploys or touches anything live (ADR 0006).
+ * reported yet, conflicts), and, for a forge that can rebase a pull
+ * request: `catchUp(n, sha)`, which asks for the rebase when the pull request is behind its base (true when it asked), and
+ * `sameChange(n, from, to)`, whether two heads of it are the same change on two bases. Both are false where the forge has neither. There is no force-merge and no call that deploys or touches anything live (ADR 0006).
  * Admins are the repo's maintainers: `isMaintainer(permission)` (ADR 0003).
  *
  * @typedef {'admin' | 'maintain' | 'write' | 'triage' | 'read' | 'none'} Permission
@@ -78,7 +78,7 @@
  * @typedef {{ limit?: number }} RunQuery
  * @typedef {{ since: string, limit?: number }} ChangedQuery
  * @typedef {{ number: number, pull: boolean, labels: string[], updatedAt: string }} Changed
- * @typedef {'merge' | 'squash' | 'rebase'} MergeMethod
+ * @typedef {'merge' | 'squash' | 'rebase' | 'fast-forward-only'} MergeMethod
  * @typedef {{
  *   forge: 'github' | 'forgejo', repo: string,
  *   me(): Promise<User>,
@@ -102,7 +102,8 @@
  *   checks(ref: string): Promise<Check[]>,
  *   rerun(check: Check): Promise<void>,
  *   merge(n: number, opts: { onlyIfGreen: true, method?: MergeMethod, sha?: string }): Promise<{ sha: string }>,
- *   catchUp(n: number, sha: string): Promise<{ sha: string } | null>,
+ *   catchUp(n: number, sha: string): Promise<boolean>,
+ *   sameChange(n: number, from: string, to: string): Promise<boolean>,
  *   runs(query?: RunQuery): Promise<Run[]>,
  *   branches(): Promise<Branch[]>,
  *   file(ref: string, path: string): Promise<string | null>,
@@ -120,7 +121,8 @@
  *   runs(query: Required<RunQuery>): Promise<Run[]>,
  *   mergeAt(n: number, opts: { sha: string, method: MergeMethod }): Promise<{ sha: string }>,
  *   readiness?(n: number, sha: string): Promise<{ ready: boolean, why?: string }>,
- *   catchUp?(n: number, sha: string): Promise<{ sha: string } | null>,
+ *   catchUp?(n: number, sha: string): Promise<boolean>,
+ *   sameChange?(n: number, from: string, to: string): Promise<boolean>,
  * }} Adapter
  */
 
@@ -131,7 +133,7 @@ import { ForgeError, FILE_MAX_BYTES } from './forge-http.js';
 export { ForgeError, rateLimitWords } from './forge-http.js';
 
 /** The calls of the interface (spec 0001 section 3, with `pull(n)`), and `rateLimit()`: what the last answer said is left */
-export const FORGE_METHODS = Object.freeze(['me', 'permission', 'issues', 'searchIssues', 'pulls', 'changed', 'pull', 'issue', 'pullFiles', 'pullCommits', 'comments', 'comment', 'editComment', 'checks', 'rerun', 'merge', 'catchUp', 'runs', 'branches', 'file', 'fileBytes', 'defaultBranch', 'tags', 'tag', 'createReleaseDraft', 'createBranch', 'createFile', 'createPull', 'createIssue', 'rateLimit']);
+export const FORGE_METHODS = Object.freeze(['me', 'permission', 'issues', 'searchIssues', 'pulls', 'changed', 'pull', 'issue', 'pullFiles', 'pullCommits', 'comments', 'comment', 'editComment', 'checks', 'rerun', 'merge', 'catchUp', 'sameChange', 'runs', 'branches', 'file', 'fileBytes', 'defaultBranch', 'tags', 'tag', 'createReleaseDraft', 'createBranch', 'createFile', 'createPull', 'createIssue', 'rateLimit']);
 export const PERMISSIONS = Object.freeze(['admin', 'maintain', 'write', 'triage', 'read', 'none']);
 /** A check that has finished and does not stand in the way: success, or one the forge says does not count */
 export const GREEN_STATES = Object.freeze(['success', 'neutral', 'skipped']);
@@ -143,7 +145,7 @@ export const DEFAULT_RUN_LIMIT = 100;
 /** The most labels one new issue is given */
 const MAX_LABELS = 5;
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
-const MERGE_METHODS = ['merge', 'squash', 'rebase'];
+const MERGE_METHODS = ['merge', 'squash', 'rebase', 'fast-forward-only'];
 const STATES = ['open', 'closed', 'all'];
 /** owner/name, neither made only of dots (`..` would walk out of `repos/` in the API's path) */
 const REPO = /^(?!\.+\/)[\w.-]+\/(?!\.+$)[\w.-]+$/;
@@ -193,6 +195,11 @@ export function notGreenWords(checks) {
 }
 
 const invalid = (message) => new ForgeError(message, { code: 'invalid' });
+/** A head as a sha, or `invalid` */
+const fullSha = (v) => {
+  if (typeof v !== 'string' || !/^[0-9a-f]{7,64}$/i.test(v)) throw invalid('A head is a sha.');
+  return v;
+};
 
 /** An issue or pull request number, so a path never carries anything else */
 function number(n) {
@@ -357,8 +364,11 @@ export function wrap(a, forge) {
     },
     catchUp: async (n, sha) => {
       number(n);
-      if (typeof sha !== 'string' || !/^[0-9a-f]{7,64}$/i.test(sha)) throw invalid('The head to bring up to date is a sha.');
-      return a.catchUp ? a.catchUp(n, sha) : null;
+      return a.catchUp ? a.catchUp(n, fullSha(sha)) : false;
+    },
+    sameChange: async (n, from, to) => {
+      number(n);
+      return a.sameChange ? a.sameChange(n, fullSha(from), fullSha(to)) : false;
     },
     runs: async (q) => {
       if (q !== undefined && (q === null || typeof q !== 'object' || Array.isArray(q))) throw invalid('A query is an object.');

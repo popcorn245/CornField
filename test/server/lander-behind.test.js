@@ -1,8 +1,8 @@
 /**
  * @vitest-environment node
  *
- * Landing on approval when the approved PR fell behind its base (server/lander.js, `forge.mergeMethod: 'rebase'`): it is
- * rebased first and lands only once the new head's checks are green, so what lands is what the checks ran on. The forge is
+ * Landing on approval when the approved PR fell behind its base (server/lander.js, `forge.mergeMethod:
+ * 'fast-forward-only'`): it is rebased first and lands only once the new head's checks are green, so what lands is what the checks ran on. The forge is
  * an object in memory (test/server/forge-forgejo.test.js holds Forgejo's own `catchUp`), the clock is wound by hand.
  */
 import { describe, it, expect } from 'vitest';
@@ -24,7 +24,7 @@ const B = 'b'.repeat(40);
 const C = 'c'.repeat(40);
 const conflict = (why) => new ForgeError(why, { code: 'conflict' });
 
-async function rig({ method = 'rebase', catchUps = [], merges = [], checks = {}, texts = {} } = {}) {
+async function rig({ method = 'fast-forward-only', other = [], catchUps = [], merges = [], checks = {}, texts = {} } = {}) {
   const db = new DatabaseSync(':memory:');
   migrate(db);
   const w = { head: A, state: 'open', merged: [], posted: [], audit: [], asked: [] };
@@ -40,7 +40,8 @@ async function rig({ method = 'rebase', catchUps = [], merges = [], checks = {},
     comment: async (_n, body) => { w.posted.push(body); return { ...review, id: '2', body }; },
     file: async (sha) => texts[sha] ?? TEXT,
     checks: async (sha) => { w.asked.push(sha); return [{ id: '1', name: 'test', state: checks[sha] ?? 'success' }]; },
-    catchUp: async (_n, sha) => { const step = catchUps.shift(); w.asked.push(`catchUp ${sha[0]}`); if (step instanceof Error) throw step; if (step) w.head = step; return step ? { sha: step } : null; },
+    catchUp: async (_n, sha) => { const step = catchUps.shift(); w.asked.push(`catchUp ${sha[0]}`); if (step instanceof Error) throw step; if (step) w.head = step; return !!step; },
+    sameChange: async (_n, _from, to) => !other.includes(to),
     merge: async (_n, opts) => { const step = merges.shift(); w.merged.push(opts.sha); if (step instanceof Error) throw step; w.state = 'merged'; return { sha: opts.sha }; },
   };
   const timers = [];
@@ -51,7 +52,7 @@ async function rig({ method = 'rebase', catchUps = [], merges = [], checks = {},
     timer: { setTimeout: (fn) => { timers.push(fn); return {}; }, clearTimeout: () => {} },
   });
   return {
-    w, checks, lander,
+    w, checks, lander, forge,
     row: () => ({ ...db.prepare('SELECT sha, state FROM landings').get() }),
     approve: () => lander.start({ pull: 40, slug: SLUG, sha: A, who: { userId: '7', login: 'maintainer-one' } }),
     look: async () => { timers.shift()?.(); await lander.idle(); },
@@ -63,9 +64,9 @@ describe('landing an approved PR that fell behind its base', () => {
     const r = await rig({ catchUps: [B, null], checks: { [B]: 'pending' } });
     await r.approve();
     expect(r.w.merged).toEqual([]);
+    await r.look();
     expect(r.row()).toEqual({ sha: B, state: 'pending' });
     expect(r.lander.pending(40)).toMatchObject({ sha: B, by: 'maintainer-one' });
-    await r.look();
     expect(r.w.merged).toEqual([]); // its checks still run
     r.checks[B] = 'success';
     await r.look();
@@ -78,7 +79,7 @@ describe('landing an approved PR that fell behind its base', () => {
   it('the base moves between the look and the merge: rebased again, not left open', async () => {
     const r = await rig({ catchUps: [null, B, null], merges: [conflict('behind')] });
     await r.approve();
-    expect(r.row()).toEqual({ sha: B, state: 'pending' });
+    expect(r.row()).toEqual({ sha: A, state: 'pending' });
     await r.look();
     expect(r.w.merged).toEqual([A, B]);
     expect(r.row()).toEqual({ sha: B, state: 'landed' });
@@ -109,16 +110,45 @@ describe('landing an approved PR that fell behind its base', () => {
   });
 
   it('a push after the rebase still cancels it', async () => {
-    const r = await rig({ catchUps: [B] });
+    const r = await rig({ catchUps: [B], other: [C] });
     await r.approve();
     r.w.head = C;
     await r.look();
     expect(r.w.merged).toEqual([]);
     expect(r.row().state).toBe('cancelled');
+    expect(r.w.posted[0]).toContain('a push after approval');
   });
 
-  it('any other merge method rebases nothing', async () => {
-    const r = await rig({ method: 'squash', catchUps: [B] });
+  it('a head that moved while the merge was refused is judged at the next look, not cancelled at once', async () => {
+    const r = await rig({ catchUps: [null, conflict('was pushed to'), null], merges: [conflict('the head moved')] });
+    await r.approve();
+    expect(r.row().state).toBe('left-open'); // the head did not move: a refusal for good
+    const m = await rig({ catchUps: [null, null], checks: { [B]: 'pending' } });
+    const merge = m.forge.merge;
+    m.forge.merge = async () => { m.w.head = B; m.forge.merge = merge; throw conflict('the head moved'); };
+    await m.approve();
+    expect(m.row()).toEqual({ sha: A, state: 'pending' });
+    await m.look();
+    expect(m.row()).toEqual({ sha: B, state: 'pending' });
+    expect(m.w.posted).toEqual([]);
+  });
+
+  it('cancelled while the forge compares the heads: nothing lands', async () => {
+    const r = await rig({ catchUps: [B] });
+    await r.approve();
+    r.forge.sameChange = async () => { await r.lander.cancel(40, { forge: r.forge, login: 'maintainer-one' }); return true; };
+    await r.look();
+    expect(r.w.merged).toEqual([]);
+    expect(r.row()).toEqual({ sha: A, state: 'cancelled' });
+  });
+
+  it('any other merge method rebases nothing, and a moved head cancels', async () => {
+    const moved = await rig({ method: 'rebase', checks: { [A]: 'pending' } });
+    await moved.approve();
+    moved.w.head = B;
+    await moved.look();
+    expect(moved.row().state).toBe('cancelled');
+    const r = await rig({ method: 'rebase', catchUps: [B] });
     await r.approve();
     expect(r.w.asked).not.toContain('catchUp a');
     expect(r.w.merged).toEqual([A]);

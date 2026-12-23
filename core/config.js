@@ -11,7 +11,7 @@
  *     sources: {                              // browser modules for the live layer, the house and devices
  *       live: null, house: null, devices: null, checker: null,
  *     },
- *     forge: { type: 'github', url: 'https://github.com', repo: 'owner/name' },   // or type 'forgejo'; mergeMethod: 'merge' | 'squash' | 'rebase'; baseBranch: 'main'
+ *     forge: { type: 'github', url: 'https://github.com', repo: 'owner/name' },   // or type 'forgejo'; mergeMethod: 'merge' | 'squash' | 'rebase', or on Forgejo 'fast-forward-only'; baseBranch: 'main'
  *     deploys: { workflows: ['*deploy*'], restarts: { 'Deploy web': ['stack-web'] } },   // which workflow runs are deploys, and what they restart (docs/deploys.md)
  *     agents: { authors: [], labels: [], branchPrefixes: [], bots: true },   // what marks work as made by an agent (docs/agents.md); and how runs are asked for and followed: transport, maxOpen, profiles, runners, quietAfter, runnerQuietAfter, limits (docs/config.md#agents)
  *     port: 3350,
@@ -82,6 +82,9 @@ export const SOURCE_SLOTS = ['live', 'house', 'devices', 'checker'];
 export const FORGE_TYPES = ['github', 'forgejo'];
 /** How a pull request cornfield lands is merged (`forge.mergeMethod`): the way the repo lands its pull requests */
 export const MERGE_METHODS = ['merge', 'squash', 'rebase'];
+/** What a forge takes besides: Forgejo can refuse to land anything but the very commit its checks ran on */
+export const MORE_MERGE_METHODS = { forgejo: ['fast-forward-only'] };
+const mergeMethodsOf = (type) => [...MERGE_METHODS, ...(Object.hasOwn(MORE_MERGE_METHODS, type) ? MORE_MERGE_METHODS[type] : [])];
 /** The events a hook may ask for (`hooks[].events`), and what each one means: docs/config.md#hooks */
 export const HOOK_EVENTS = Object.freeze(['spec.ready', 'spec.approved', 'spec.sentBack', 'build.opened', 'pr.landed', 'session.expiring', 'thread.opened', 'thread.message', 'thread.linked', 'agent.requested', 'run.claimed', 'run.state', 'run.waiting', 'run.answered', 'run.stopRequested', 'run.finished', 'trigger.skipped', 'runner.offline']);
 /** The events that come from looking at threads (server/threads.js): a poll that wants any of them looks at threads too */
@@ -322,7 +325,7 @@ export function configProblems(c) {
       else if (c.forge.url !== undefined && c.forge.type === 'github' && !/^https:/i.test(String(c.forge.url)) && !/^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?\/?$/i.test(String(c.forge.url))) out.push('forge.url for GitHub is https (http only for localhost): the token would otherwise travel in the clear.');
       const repoParts = String(c.forge.repo || '').split('/');
       if (!/^[\w.-]+\/[\w.-]+$/.test(String(c.forge.repo || '')) || repoParts.some((p) => /^\.+$/.test(p))) out.push('forge.repo is "owner/name".');
-      if (c.forge.mergeMethod !== undefined && !MERGE_METHODS.includes(c.forge.mergeMethod)) out.push(`forge.mergeMethod is one of ${MERGE_METHODS.join(', ')}.`);
+      if (c.forge.mergeMethod !== undefined && !mergeMethodsOf(c.forge.type).includes(c.forge.mergeMethod)) out.push(`forge.mergeMethod is one of ${mergeMethodsOf(c.forge.type).join(', ')}.`);
       if (c.forge.baseBranch !== undefined && !(typeof c.forge.baseBranch === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]*(?:\/[A-Za-z0-9][A-Za-z0-9._-]*)*$/.test(c.forge.baseBranch) && !c.forge.baseBranch.includes('..'))) out.push('forge.baseBranch is the branch spec pull requests go into, like "main".');
     }
   }

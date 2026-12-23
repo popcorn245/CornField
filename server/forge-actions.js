@@ -46,7 +46,7 @@
  * the forge now. The row keeps the title and the text's length, never the text. It only adds: an issue, and on Forgejo the
  * threads label first when the repo lacks it (the answer, and so the row, says `labelsMade`).
  *
- * A pull request lands by the config's `forge.mergeMethod` (`merge`, `squash` or `rebase`; `merge` when unset), the way
+ * A pull request lands by the config's `forge.mergeMethod` (`merge`, `squash`, `rebase`, or Forgejo's `fast-forward-only`; `merge` when unset), the way
  * the repo lands its pull requests; the forge refuses a method the repo does not allow, in its own words.
  */
 

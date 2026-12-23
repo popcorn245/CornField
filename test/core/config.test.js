@@ -32,6 +32,10 @@ describe('configProblems', () => {
   it('takes a forge\'s merge method: merge, squash or rebase, and nothing else', () => {
     const forge = (mergeMethod) => ({ forge: { type: 'github', repo: 'o/n', mergeMethod } });
     for (const m of [undefined, 'merge', 'squash', 'rebase']) expect(configProblems(forge(m)), m).toEqual([]);
+    expect(configProblems(forge('fast-forward-only'))).toEqual(['forge.mergeMethod is one of merge, squash, rebase.']);
+    const forgejo = (mergeMethod) => ({ forge: { type: 'forgejo', url: 'https://git.example.org', repo: 'o/n', mergeMethod } });
+    expect(configProblems(forgejo('fast-forward-only'))).toEqual([]);
+    expect(configProblems(forgejo('force'))).toEqual(['forge.mergeMethod is one of merge, squash, rebase, fast-forward-only.']);
     for (const m of ['force', 'fast-forward', '', 1]) expect(configProblems(forge(m))).toEqual(['forge.mergeMethod is one of merge, squash, rebase.']);
   });
 
