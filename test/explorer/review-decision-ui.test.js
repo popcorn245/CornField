@@ -505,6 +505,14 @@ describe('Cancel landing, in the decision foot (D3)', () => {
     await openAndRead();
     expect(q('#review [data-review-landing]').hidden).toBe(true);
   });
+  it('a landing left open says why in the same place, as text, with nothing to cancel', async () => {
+    await openAndRead(facts({ lands: true, notLanded: { why: '<b>test</b> failed', at: new Date(T0).toISOString() } }));
+    const box = q('#review [data-review-landing]');
+    expect(box.hidden).toBe(false);
+    expect(box.dataset.cornState).toBe('failure');
+    expect(q('#review [data-review-landing-text]').textContent).toBe('PR #23 was approved but not landed: <b>test</b> failed.');
+    expect(q('#review [data-review-cancel-landing]').hidden).toBe(true);
+  });
 });
 
 describe('what reading the facts costs', () => {

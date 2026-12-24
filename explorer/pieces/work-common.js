@@ -57,7 +57,7 @@ export function freshUi() {
     item: null, // …and what the graph, or the lists, say of it (work-model.js `workNode`'s `item`)
     selected: null, // the pull request's number in the node panel
     detail: null, // { pull, files, checks, at, rate, stale } of the pull request in the node panel
-    landing: null, // what waits to land on its approval for the selected pull request ({ slug, by, since }), or null
+    landing: null, // what waits to land on its approval for the selected pull request ({ slug, by, since }), or why it was not landed ({ notLanded }), or null
     detailError: '',
     lit: null, // litFor(detail, nodes): its files on the map's nodes
     thread: null, // the number of the thread in the node panel

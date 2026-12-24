@@ -108,6 +108,12 @@ export function waitingWords(facts) {
   return `This PR also holds ${nameList(others)}, which ${one ? 'is' : 'are'} not approved: landing waits for ${one ? 'it' : 'them'}.`;
 }
 
+/** "PR #23 was approved but not landed: test failed." A landing left open at this head (server/lander.js `notLanded`); the why is text, partly the forge's */
+export function notLandedWords(facts) {
+  const why = facts && facts.pull && facts.notLanded ? oneLine(facts.notLanded.why).replace(/\.$/, '') : '';
+  return why ? `PR #${facts.pull.number} was approved but not landed: ${why}.` : '';
+}
+
 /** The line while Approve reads Approved: what stands, and what makes it live again */
 function doneWords(n, facts) {
   const waits = waitingWords(facts);

@@ -8,7 +8,7 @@
 import { withParts } from '../engine/piece.js';
 import { runOnPull, pullRunWords, statusWords } from '../runs-model.js';
 import { loadingRowsHtml, runPillHtml } from '../runs-view.js';
-import { pullUrl, stateWords, metaWords, checkWords, checksWords, landingUrl, cancelLandingUrl, landingWords, mergeBlock, rerunWhy, actionUrl, actionWords, buildOffers, approvalWarning, nextWords } from '../forge-panel-model.js';
+import { pullUrl, stateWords, metaWords, checkWords, checksWords, landingUrl, cancelLandingUrl, landingWords, notLandedWords, mergeBlock, rerunWhy, actionUrl, actionWords, buildOffers, approvalWarning, nextWords } from '../forge-panel-model.js';
 import { sectionHtml } from '../panel-model.js';
 import { cornStateAttr, stateIconHtml } from '../corn-state.js';
 import { escapeHtml as escHtml } from '../../core/text.js';
@@ -53,7 +53,7 @@ export function install(ctx) {
     if (!(ui.config && ui.config.forge && ui.config.forge.approveLands)) return; // the key is off: nothing to ask
     const res = await fn.request(landingUrl(n), true);
     if (token !== m.pullToken || ui.selected !== n) return;
-    ui.landing = res.ok && res.body && res.body.landing ? res.body.landing : null;
+    ui.landing = (res.ok && res.body && (res.body.landing || (res.body.notLanded && { notLanded: res.body.notLanded }))) || null;
     fn.paint();
   }
 
@@ -163,7 +163,8 @@ export function install(ctx) {
     const missing = reviewable.length && !reviewable.every((x) => x.entry) ? approvalWarning(ui.detail, { review: 'list' }) : '';
     const open = url ? `<a data-corn="open-link" data-corn-kind="secondary" class="hx-btn hx-forge-open" href="${escHtml(url)}" target="_blank" rel="noreferrer">Open on ${escHtml(fn.forgeName())} ↗</a>` : '';
     // A spec approved with `proposals.approveLands` waits for its checks: said here, with a way to stop it
-    const waiting = ui.landing && pull.state === 'open'
+    const notLanded = ui.landing && ui.landing.notLanded && pull.state === 'open' ? notLandedWords(ui.landing.notLanded, pull.head.sha) : '';
+    const waiting = notLanded ? `<p class="hx-forge-notice" data-corn="notice">${escHtml(notLanded)}</p>` : ui.landing && !ui.landing.notLanded && pull.state === 'open'
       ? `<div class="hx-forge-step"><p class="hx-forge-notice hx-forge-notice--ok" role="status" data-corn="notice" data-corn-state="success">${escHtml(landingWords(ui.landing, m.now()))}</p><button data-corn-kind="secondary" type="button" class="hx-btn hx-forge-act" data-forge-landing-cancel="${pull.number}"${ui.busy ? ' aria-disabled="true"' : ''}>Cancel</button></div>`
       : '';
     const note = ui.note ? `<p class="hx-forge-notice${ui.note.ok ? ' hx-forge-notice--ok' : ''}" data-corn="notice"${ui.note.ok ? ' data-corn-state="success"' : ''}>${escHtml(ui.note.text)}</p>` : '';

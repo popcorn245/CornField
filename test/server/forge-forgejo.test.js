@@ -120,7 +120,7 @@ describe('the Forgejo adapter', () => {
       'GET /repos/owner/name/collaborators/reader-two/permission': { status: 403, body: { message: 'Only admins can query all permissions, repo admins can query all repo permissions, collaborators can query only their own.' } },
     });
     const err = await forgeError(() => forge.permission('owner/name', 'reader-two'), 'forbidden');
-    expect(err.message).toBe('Forgejo does not let this sign-in do that to reader-two\'s permission on owner/name. Forgejo said: "Only admins can query all permissions, repo admins can query all repo permissions, collaborators can query only their own."');
+    expect(err.message).toContain('Forgejo does not let writer-seven read what ');
   });
 
   it('lists issues only (not pull requests), with the labels and state asked for', async () => {
@@ -281,6 +281,37 @@ describe('the Forgejo adapter', () => {
     const sent = fake.requests.filter((r) => r.method === 'POST').map((r) => JSON.parse(r.body));
     expect(sent.map((b) => b.Do)).toEqual(['merge', 'squash', 'rebase', 'fast-forward-only']);
     expect(sent.every((b) => Object.keys(b).sort().join() === 'Do,head_commit_id')).toBe(true);
+  });
+
+  it('says a pull request may still be checked, both ways Forgejo says it, and not of any other refusal', async () => {
+    const pull = { number: 12, state: 'open', draft: false, head: { sha: 'abc' } };
+    const on = (over, answer) => forgeOn({
+      'GET /repos/owner/name/pulls/12': { body: { ...pull, ...over } },
+      'GET /repos/owner/name/commits/abc/status?limit=50': { body: { statuses: [{ context: 'ci', status: 'success' }] } },
+      'POST /repos/owner/name/pulls/12/merge': answer,
+    });
+    const words = 'Pull request #12 is not ready to land: Forgejo says it cannot be merged now (it is still checking it, or it conflicts with its base).';
+    let forge = await on({}, { status: 405, body: { message: 'Please try again later' } });
+    expect(await forgeError(() => forge.merge(12, { onlyIfGreen: true }), 'not-green')).toMatchObject({ checking: true, status: 405, message: words });
+    await fake.close();
+    forge = await on({ mergeable: false }, { status: 200 });
+    expect(await forgeError(() => forge.merge(12, { onlyIfGreen: true }), 'not-green')).toMatchObject({ checking: true, message: words });
+    expect(fake.requests.some((r) => r.method === 'POST')).toBe(false);
+    await fake.close();
+    forge = await on({}, { status: 405, body: { message: 'User not allowed to merge PR' } });
+    expect((await forgeError(() => forge.merge(12, { onlyIfGreen: true }), 'conflict')).checking).toBe(false);
+  });
+
+  it('refused another\'s permission, names what the token lacks; only the owner of the repo, by its name, is known without asking', async () => {
+    const refused = { status: 403, body: { message: 'Only admins can query all permissions, repo admins can query all repo permissions, users can query only their own permissions' } };
+    const forge = await forgeOn({
+      'GET /user': { body: { id: 9, login: 'review-bot' } },
+      'GET /repos/owner/name/collaborators/writer-seven/permission': refused,
+      'GET /repos/owner/name/collaborators/Owner/permission': refused,
+    });
+    const err = await forgeError(() => forge.permission('owner/name', 'writer-seven'), 'forbidden');
+    expect(err.message).toBe('Forgejo does not let review-bot read what writer-seven may do on owner/name: only an administrator of the repo may ask that. Use a token of an account with the Administrator permission on owner/name, with the read:repository and read:user scopes.');
+    expect(await forge.permission('owner/name', 'Owner')).toBe('admin');
   });
 
   it('does not count a commit with no statuses as green', async () => {

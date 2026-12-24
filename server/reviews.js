@@ -182,7 +182,7 @@ export function parseReviewBlocks(body) {
 /**
  * The review of proposal `slug` on PR `n`: the latest comment by an admin that holds one for it, or null. Authors are
  * asked about newest first, once each, and only when their comment holds a review of this slug; a forge that cannot
- * say throws, rather than let an older review stand in for a newer one.
+ * say throws, rather than let an older review stand in for a newer one (one that refuses to say: in words that name the review).
  * @param {import('./forge.js').Forge} forge
  * @param {number} n
  * @param {string} slug
@@ -200,7 +200,14 @@ export async function latestReview(forge, n, slug, comments, admins = new Map())
     const login = c.author.login;
     // the answer is kept as a promise, so PRs read side by side ask about one person once
     if (!admins.has(login)) admins.set(login, Promise.resolve(forge.permission(forge.repo, login)).then(isMaintainer));
-    if (!(await admins.get(login))) continue;
+    let admin;
+    try {
+      admin = await admins.get(login);
+    } catch (err) {
+      if (!(err instanceof ForgeError) || err.code !== 'forbidden') throw err;
+      throw new ForgeError(`Pull request #${n} has a review of ${slug} by ${login}, but it does not count until ${login} is known to be a maintainer. ${err.message}`, { code: 'forbidden', status: err.status, forge: err.forge, rateLimit: err.rateLimit, cause: err });
+    }
+    if (!admin) continue;
     // A maintainer's review someone may have rewritten: it does not stand, and an older one does not take its place
     if (wasEdited(c)) return null;
     return { version: 1, slug, ...found.review, at: c.createdAt, by: login, comment: { id: c.id, url: c.url } };

@@ -1247,6 +1247,22 @@ describe('a spec pull request waiting to land on its approval (proposals.approve
     expect(q('.hx-forge-notice--ok').textContent).toBe('Pull request #12 will not land on its own. It stays open.');
   });
 
+  it('says why a landing was left open, with no Cancel, while the pull request is still at that head', async () => {
+    const at = async (sha) => {
+      fakeServer({ answers: { '/api/forge/pulls/12/landing': { body: { ok: true, enabled: true, landing: null, notLanded: { pull: 12, slug: '0013-meals', sha, why: 'lint failed', by: 'maintainer-one', at: '2026-10-19T11:50:00Z' } } } } });
+      mount({ forge: FORGE_ON });
+      openForge({ tab: 'pulls' });
+      await settle();
+      await select(12);
+      const said = [...document.querySelectorAll('.hx-forge-notice')].map((p) => p.textContent);
+      expect(q('[data-forge-landing-cancel]')).toBeNull();
+      closeForge({ restoreFocus: false });
+      return said;
+    };
+    expect(await at(DETAIL[12].pull.head.sha)).toContain('0013-meals was approved, but its pull request was not landed: lint failed.');
+    expect((await at('0000000')).join()).not.toContain('was not landed');
+  });
+
   it('shows nothing, and asks nothing, with the key off or nothing waiting', async () => {
     const off = fakeServer();
     mount();

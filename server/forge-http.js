@@ -26,15 +26,17 @@ export const FILE_MAX_BYTES = 5 * 1024 * 1024;
 export class ForgeError extends Error {
   /**
    * @param {string} message plain words, shown as they are
-   * @param {{ code: ForgeErrorCode, status?: number | null, forge?: string, rateLimit?: RateLimit | null, cause?: unknown }} details
+   * @param {{ code: ForgeErrorCode, status?: number | null, forge?: string, rateLimit?: RateLimit | null, checking?: boolean, cause?: unknown }} details
+   *   `checking`: the forge may only still be working out whether a pull request can be merged, so the same ask can succeed in a moment
    */
-  constructor(message, { code, status = null, forge = '', rateLimit = null, cause }) {
+  constructor(message, { code, status = null, forge = '', rateLimit = null, checking = false, cause }) {
     super(message, cause === undefined ? undefined : { cause });
     this.name = 'ForgeError';
     this.code = code;
     this.status = status;
     this.forge = forge;
     this.rateLimit = rateLimit;
+    this.checking = checking;
   }
 }
 

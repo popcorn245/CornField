@@ -8,7 +8,9 @@
  *   - **Sign-in.** `Authorization: token <t>`, which takes a personal token and an OAuth access token alike.
  *   - **Permission.** Forgejo has three levels, so a repo's people are `admin`, `write` or `read` and never
  *     `maintain` or `triage`; its admins are cornfield's. The signed-in user's own comes from the repo itself
- *     (`permissions`); anyone else's from the collaborator endpoint, which only a repo admin may ask (else 403).
+ *     (`permissions`); anyone else's from the collaborator endpoint, which only a repo admin may ask (else 403). Refused
+ *     that, the one person still known is the repo's owner, by the repo's own name; for anyone else it is an error that
+ *     names the permission the token lacks, never a guess.
  *   - **Issues.** `type=issues` leaves the pull requests out. A new issue's labels are given as ids (Forgejo's API takes no names),
  *     so each is looked up and made when the repo lacks it.
  *   - **Checks.** Forgejo Actions reports each job as a commit status, so the commit's statuses are all the checks
@@ -17,7 +19,9 @@
  *     instance, or a repo without Actions, answers 404, which is said in words (HTTP 501 from cornfield's routes).
  *     Forgejo gives a run no name of its own, so `name` is the workflow file's.
  *   - **Merge.** `POST …/pulls/<n>/merge` with `head_commit_id`, so a push after the checks makes Forgejo refuse
- *     (409). Before it, `readiness`: Forgejo says the pull request is `mergeable` (no conflicts). Its API does not say
+ *     (409). Before it, `readiness`: Forgejo says the pull request is `mergeable` (no conflicts). Just after a push or a move
+ *     of the base it is still checking that: `mergeable` is false, and a merge answers 405 "Please try again later". It
+ *     says the same of a conflict, so both are an error marked `checking`, asked again for a limited time by whoever lands. Its API does not say
  *     which checks branch protection requires, nor list a workflow that has not reported a status yet, so a commit
  *     whose slow job has not started can look green: branch protection's required checks are the backstop there. It answers nothing, so the merge commit is read back from the pull request.
  *   - **Catching up.** `compare/<head>...<base>` says how far a pull request is behind, `POST …/pulls/<n>/update?style=rebase`
@@ -37,6 +41,9 @@ const PER_PAGE = 50;
 /** The most tags read */
 const MAX_TAGS = 300;
 const NO_URL = 'forge.url is required for Forgejo: the instance\'s address, like "https://forgejo.example.org".';
+
+/** What `mergeable: false` and a merge's "Please try again later" can mean: Forgejo does not say which */
+const NOT_MERGEABLE = 'Forgejo says it cannot be merged now (it is still checking it, or it conflicts with its base)';
 
 /** Where a forge's API is: `<url>/api/v1`, under a path too when the instance is served from one */
 export function forgejoApiUrl(url) {
@@ -203,9 +210,17 @@ export function createForgejoForge(forge, { token = null, fetch, apiUrl, timeout
         const { status, body } = await client.request('GET', `repos/${r}`, { what: other, allow: [404] });
         return status === 404 ? 'none' : fromPermissions(body.permissions);
       }
-      const { status, body } = await client.request('GET', `repos/${r}/collaborators/${enc(login)}/permission`, { what: `${login}'s permission on ${other}`, allow: [404] });
-      if (status === 404) return 'none';
-      return LEVELS[body.permission] || 'none';
+      let answer;
+      try {
+        answer = await client.request('GET', `repos/${r}/collaborators/${enc(login)}/permission`, { what: `${login}'s permission on ${other}`, allow: [404] });
+      } catch (err) {
+        if (!(err instanceof ForgeError) || err.code !== 'forbidden') throw err;
+        // A repo under a person's own name is theirs, which needs no asking (an organization's name is nobody's login)
+        if (other.split('/')[0].toLowerCase() === login.toLowerCase()) return 'admin';
+        throw new ForgeError(`Forgejo does not let ${self ? self.login : 'this sign-in'} read what ${login} may do on ${other}: only an administrator of the repo may ask that. Use a token of an account with the Administrator permission on ${other}, with the read:repository and read:user scopes.`, { code: 'forbidden', status: err.status, forge: NAME, rateLimit: err.rateLimit, cause: err });
+      }
+      if (answer.status === 404) return 'none';
+      return LEVELS[answer.body.permission] || 'none';
     },
 
     async issues({ state, labels, limit, since }) {
@@ -333,7 +348,7 @@ export function createForgejoForge(forge, { token = null, fetch, apiUrl, timeout
 
     async readiness(n) {
       const { body: p } = await client.request('GET', `repos/${repo}/pulls/${n}`, { what: pullWhat(n) });
-      if (p.mergeable === false) return { ready: false, why: 'Forgejo says it cannot be merged (conflicts with its base, or branch protection)' };
+      if (p.mergeable === false) return { ready: false, checking: true, why: NOT_MERGEABLE };
       return { ready: true };
     },
 
@@ -362,7 +377,14 @@ export function createForgejoForge(forge, { token = null, fetch, apiUrl, timeout
     },
 
     async mergeAt(n, { sha, method }) {
-      await client.request('POST', `repos/${repo}/pulls/${n}/merge`, { body: { Do: method, head_commit_id: sha }, what: pullWhat(n) });
+      try {
+        await client.request('POST', `repos/${repo}/pulls/${n}/merge`, { body: { Do: method, head_commit_id: sha }, what: pullWhat(n) });
+      } catch (err) {
+        if (err instanceof ForgeError && err.status === 405 && /try again later/i.test(err.message)) {
+          throw new ForgeError(`Pull request #${n} is not ready to land: ${NOT_MERGEABLE}.`, { code: 'not-green', status: 405, forge: NAME, checking: true, cause: err });
+        }
+        throw err;
+      }
       // Forgejo answers an empty 200, so the commit it made is read from the pull request (the head it landed, if it
       // says none). It has landed by now: a read that fails afterwards must not report the merge as failed.
       try {

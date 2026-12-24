@@ -495,6 +495,31 @@ describe('cornfield review <slug>', () => {
     expect(errs()).toMatch(/no forge is configured/);
   });
 
+  it('on Forgejo, with a token that may not read collaborator permissions: names the permission, and shows only what needs no asking', async () => {
+    await fake.close();
+    const at = '2026-10-18T10:00:00Z';
+    const said = (id, login, note) => ({ id, user: { login }, body: reviewComment('0013-meals', { verdict: 'approved', note, edits: [] }, { login }), html_url: `https://git.example.org/c/${id}`, created_at: at, updated_at: at });
+    const comments = [said(1, 'owner', 'From the owner.')];
+    const refused = { status: 403, body: { message: 'Only admins can query all permissions' } };
+    fake = await fakeForge({
+      'GET /user': { body: { id: 9, login: 'review-bot' } },
+      'GET /repos/owner/name/issues/23/comments?limit=50': () => ({ body: comments }),
+      'GET /repos/owner/name/collaborators/owner/permission': refused,
+      'GET /repos/owner/name/collaborators/stranger/permission': refused,
+    });
+    fs.writeFileSync(path.join(repo, 'cornfield.config.js'), `export default ${JSON.stringify({ forge: { type: 'forgejo', url: 'https://git.example.org', repo: 'owner/name' }, proposals: 'docs/specs/proposals' })};\n`);
+    // the owner of the repo is known by its name
+    expect(await run('0013-meals', { pr: '23' })).toBe(0);
+    expect(JSON.parse(out())).toMatchObject({ verdict: 'approved', by: 'owner', note: 'From the owner.' });
+    log.mockClear();
+    // anyone else is not: their newer review is not printed, and the older one does not stand in for it
+    comments.push(said(2, 'stranger', 'Trust me.'));
+    expect(await run('0013-meals', { pr: '23' })).toBe(1);
+    expect(out()).toBe('');
+    expect(errs()).toContain('Pull request #23 has a review of 0013-meals by stranger, but it does not count until stranger is known to be a maintainer.');
+    expect(errs()).toContain('Use a token of an account with the Administrator permission on owner/name');
+  });
+
   it('says what the forge said when it cannot answer', async () => {
     await fake.close();
     fake = await fakeForge({ ...answers(), [COMMENTS_23]: { status: 503, body: { message: 'Unavailable' } } });
