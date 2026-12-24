@@ -84,7 +84,9 @@ The merge itself goes through the forge interface's `merge(n, { onlyIfGreen: tru
 Just before it lands, the forge is asked once more what it knows besides the checks:
 
 - **GitHub:** its own `mergeable_state` must be `clean` (branch protection's required checks and reviews met, no conflicts, the branch not behind), and no workflow run on the head may still be queued or running. Just after a push a fast check (a secret scan) can be green before a slow workflow has registered its own check, so "every check is green" alone could pass a commit nothing has tested yet.
-- **Forgejo:** the pull request must be `mergeable`. Its API does not say which checks branch protection requires, nor list a job that has not reported a status yet, so the gap above stays open there.
+- **Forgejo:** the pull request must be `mergeable`. While Forgejo is still checking that, just after a push or a move of the base branch, it says no, or answers the merge with "Please try again later"; it says the same of a conflict. Its API does not say which checks branch protection requires, nor list a job that has not reported a status yet, so the gap above stays open there.
+
+A forge that may still be checking (Forgejo as above; GitHub's `unknown`) is asked again for about 10 seconds, reading the head and the checks anew each time. If it still does not say yes, nothing lands, the node panel says why, and the pull request gets one comment saying so, as you (once for each head).
 
 **Branch protection's required checks are the real backstop**, on both forges: cornfield asks the forge to merge, and the forge refuses what its rules do not allow. Turn on required status checks for the branch pull requests land on.
 

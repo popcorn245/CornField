@@ -103,7 +103,7 @@ describe('the forge actions', () => {
     const forge = { type: 'github', url: fake.url, repo: 'owner/name' };
     config = await loadConfig(SAMPLE, { env: { CORNFIELD_DATA: data } });
     Object.assign(config, { forge: { ...forge }, publicUrl: PUBLIC });
-    srv = await start(config, { env: ENV, now: () => clock });
+    srv = await start(config, { env: ENV, now: () => clock, landWaitsMs: [1, 1, 1] });
     const open = await loadConfig(SAMPLE, { env: { CORNFIELD_DATA: plainData } });
     plain = await start(Object.assign(open, { forge }), { env: {} });
     cookie = await signedIn(srv.port, 'c-maint');
@@ -496,9 +496,9 @@ describe('the forge actions', () => {
       }
     });
 
-    it('does not land what GitHub itself would not: branch protection not met, conflicts, or not worked out yet', async () => {
+    it('does not land what GitHub itself would not: branch protection not met, or conflicts', async () => {
       const recorded = recordings('github')['GET /repos/owner/name/pulls/12'].body;
-      for (const [mergeable, words] of [['blocked', 'branch protection is not met'], ['dirty', 'conflicts'], ['behind', 'behind its base'], ['unknown', 'still working out']]) {
+      for (const [mergeable, words] of [['blocked', 'branch protection is not met'], ['dirty', 'conflicts'], ['behind', 'behind its base']]) {
         state.override[`GET ${GH}/pulls/12`] = () => ({ body: { ...recorded, mergeable_state: mergeable } });
         const res = await act(12, 'merge', { sha: ABC });
         expect([mergeable, res.status, res.json.code]).toEqual([mergeable, 409, 'not-green']);
@@ -506,6 +506,48 @@ describe('the forge actions', () => {
         clock += 10_000;
       }
       expect(wrote()).toEqual([]);
+    });
+
+    it('asks again a forge that is still working out whether it can be merged, and lands once it says yes', async () => {
+      const recorded = recordings('github')['GET /repos/owner/name/pulls/12'].body;
+      let asked = 0;
+      // each try reads the pull request twice (its head, then its readiness): the third try finds it clean
+      state.override[`GET ${GH}/pulls/12`] = () => ({ body: { ...recorded, mergeable_state: ++asked <= 4 ? 'unknown' : 'clean' } });
+      const res = await act(12, 'merge', { sha: ABC });
+      expect([res.status, res.json.merged]).toEqual([200, true]);
+      expect(wrote().map((r) => r.method)).toEqual(['PUT']); // landed once, and nothing said on it
+    });
+
+    it('stops asking when the head moves meanwhile: nothing lands', async () => {
+      const recorded = recordings('github')['GET /repos/owner/name/pulls/12'].body;
+      let asked = 0;
+      state.override[`GET ${GH}/pulls/12`] = () => ({ body: { ...recorded, mergeable_state: 'unknown', ...(++asked > 2 ? { head: { ...recorded.head, sha: 'e'.repeat(40) } } : {}) } });
+      const res = await act(12, 'merge', { sha: ABC });
+      expect([res.status, res.json.code]).toEqual([409, 'conflict']);
+      expect(wrote()).toEqual([]);
+    });
+
+    it('still not told after a limited time: says why in the answer and, once for a head, on the pull request', async () => {
+      const recorded = recordings('github')['GET /repos/owner/name/pulls/12'].body;
+      const said = [];
+      state.override[`GET ${GH}/pulls/12`] = () => ({ body: { ...recorded, mergeable_state: 'unknown' } });
+      state.override[`GET ${GH}/issues/12/comments?per_page=100`] = () => ({ body: said });
+      state.override[`POST ${GH}/issues/12/comments`] = (req) => {
+        const at = '2026-10-19T12:00:00Z';
+        said.push({ id: 9900 + said.length, user: { login: 'maintainer-one' }, body: JSON.parse(req.body).body, html_url: 'https://github.example.com/c', created_at: at, updated_at: at });
+        return { status: 201, body: said.at(-1) };
+      };
+      for (let i = 0; i < 2; i++) {
+        const res = await act(12, 'merge', { sha: ABC });
+        expect([res.status, res.json.code]).toEqual([409, 'not-green']);
+        expect(res.json.error).toContain('still working out');
+        expect(last()).toMatchObject({ action: 'merge', status: 409, request: { commented: true } });
+        clock += 10_000;
+      }
+      expect(said).toHaveLength(1);
+      expect(said[0].body).toContain(`Not landed at ${ABC.slice(0, 7)}: `);
+      expect(said[0].body).toContain('still working out');
+      expect(wrote().every((r) => r.method === 'POST')).toBe(true); // never a merge
     });
 
     it('does not act when it cannot write the audit: 503, the forge not asked', async () => {

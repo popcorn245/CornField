@@ -120,7 +120,7 @@
  *   pulls(query: Required<PullQuery>): Promise<Pull[]>,
  *   runs(query: Required<RunQuery>): Promise<Run[]>,
  *   mergeAt(n: number, opts: { sha: string, method: MergeMethod }): Promise<{ sha: string }>,
- *   readiness?(n: number, sha: string): Promise<{ ready: boolean, why?: string }>,
+ *   readiness?(n: number, sha: string): Promise<{ ready: boolean, why?: string, checking?: boolean }>,
  *   catchUp?(n: number, sha: string): Promise<boolean>,
  *   sameChange?(n: number, from: string, to: string): Promise<boolean>,
  * }} Adapter
@@ -357,7 +357,7 @@ export function wrap(a, forge) {
       // What the forge itself says about landing it: its required checks, a workflow that has not reported yet, conflicts
       if (a.readiness) {
         const ready = await a.readiness(n, pr.head.sha);
-        if (!ready.ready) throw new ForgeError(`Pull request #${n} is not ready to land: ${ready.why}.`, { code: 'not-green' });
+        if (!ready.ready) throw new ForgeError(`Pull request #${n} is not ready to land: ${ready.why}.`, { code: 'not-green', checking: ready.checking === true });
       }
       // At the sha the checks ran on: a push in between makes the forge refuse rather than land untested code
       return a.mergeAt(n, { sha: pr.head.sha, method });

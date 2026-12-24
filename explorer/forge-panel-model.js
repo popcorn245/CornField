@@ -21,7 +21,7 @@
  *   specBlock, buildOffers    the pipeline's steps (PIPE-05): why a spec cannot be started on an issue; which proposals of a spec pull request can have a build issue
  *   planUrl, confirmSpec, confirmBuild, specBody, buildBody, existingWords
  *                             where a step's plan is read, what the confirm step shows of it, what is sent to confirm it, and what is said of one that is made already
- *   landingUrl, cancelLandingUrl, landingWords
+ *   landingUrl, cancelLandingUrl, landingWords, notLandedWords
  *                             a spec pull request waiting to land on its approval (`proposals.approveLands`, server/lander.js): where it is read, where it is cancelled, and the words
  *   threadsUrl, threadUrl, IDEAS_URL, threadKindWords, threadMeta, litForThread, mentionsIndex, mentionsOf, messageNodes, ideaRequest, ideaWords
  *                             the Threads tab (docs/threads.md): what to ask, a thread's words, which nodes its text lights and which threads mention a node
@@ -73,6 +73,12 @@ export const cancelLandingUrl = (n) => `/api/forge/pulls/${n}/landing/cancel`;
 export function landingWords(landing, nowMs) {
   if (!landing) return '';
   return `Will land when checks pass. ${landing.slug} was approved by ${landing.by} ${relativeTime(landing.since, nowMs)}; it lands at that head only, and a push cancels it.`;
+}
+
+/** The line for a pull request whose landing on approval was left open, and why: said while it is still at that head */
+export function notLandedWords(left, headSha) {
+  if (!left || String(left.sha).toLowerCase() !== String(headSha).toLowerCase()) return '';
+  return `${left.slug} was approved, but its pull request was not landed: ${String(left.why).replace(/\.$/, '')}.`;
 }
 
 /** Whether a list's item passes the filters (the state of a pull request is decided here: open, merged, closed without landing) */

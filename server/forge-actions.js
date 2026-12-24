@@ -36,6 +36,10 @@
  *      again from the forge (the issue is open; the review that approves is a maintainer's and was not edited) and
  *      only adds: a branch, a file, a pull request, an issue, never changes or removes one
  *
+ * A forge that may still be working out whether the pull request can be merged (`checking`: just after a push, or a move of the
+ * base) is asked again, all of step 7 each time, after each of `LAND_WAITS_MS`. Still not told, it is refused (409) in words,
+ * and the pull request gets one comment saying so (`sayNotLanded`), once for each head.
+ *
  * Every attempt from cornfield's own page under that ceiling, the ones refused and the ones the forge failed, is a row in `actions`
  * (server/db.js), begun before anything is asked of the forge and finished with the answer after (`auth.begin`,
  * `auth.finish`). Without an audit to write to nothing is done.
@@ -55,11 +59,16 @@ import { sameOrigin } from './proposals.js';
 import { planSpec, planBuild, startSpec, openBuildIssue } from './pipeline.js';
 import { PROPOSAL_FILE } from './files.js';
 import { Refused, throttle, countAttempt, noteRefusedOrigin } from './throttle.js';
+import { defuse } from './defuse.js';
 
 // The limits live in server/throttle.js (reviews share them); these are re-exported for the callers that always had them here
 export { COOLDOWN_MS, PER_MINUTE, ATTEMPTS_PER_MINUTE, countAttempt } from './throttle.js';
 import { proposalPayload, landedPayload } from './hooks.js';
 import { ideaInput, createIdea, threadsOff } from './threads.js';
+import { postNote } from './reviews.js';
+
+/** How long Land it waits before each time it asks again a forge that is still checking whether the pull request can be merged (10 seconds in all) */
+export const LAND_WAITS_MS = Object.freeze([1000, 2000, 3000, 4000]);
 
 /** A request body is a sha and a check's id */
 const MAX_BODY = 4096;
@@ -146,6 +155,32 @@ export async function landPull({ forge, config, where, hooks, auth }, n, sha, lo
   return landed;
 }
 
+/** `landPull`, asked again after each of `waits` while the forge may still be checking whether the pull request can be merged */
+async function landWhenChecked(ctx, n, sha, login, waits) {
+  for (const ms of waits) {
+    try {
+      return await landPull(ctx, n, sha, login);
+    } catch (err) {
+      if (!(err instanceof ForgeError) || !err.checking) throw err;
+    }
+    await new Promise((resolve) => { setTimeout(resolve, ms); });
+  }
+  return landPull(ctx, n, sha, login);
+}
+
+/** Says on pull request `n` why Land it did not land it, once for each head and reason. True when the comment is there; it never fails the answer. */
+async function sayNotLanded(forge, n, sha, why) {
+  const text = `Not landed at ${sha.slice(0, 7)}: ${why} Nothing was merged; press Land it again in a minute, or look at the pull request for conflicts.`;
+  try {
+    const said = defuse(text);
+    if (!(await forge.comments(n)).some((c) => c.body === said)) await postNote(forge, n, text);
+    return true;
+  } catch (err) {
+    console.error(`[cornfield] why #${n} was not landed could not be said on it: ${err instanceof Error ? err.message : err}`);
+    return false;
+  }
+}
+
 /**
  * The action the request is, or null for any other path.
  * @param {string} reqPath
@@ -163,7 +198,7 @@ export function actionOf(reqPath) {
  * @param {import('node:http').IncomingMessage} req
  * @param {import('node:http').ServerResponse} res
  * @param {{ n: number, action: 'merge' | 'rerun' | 'spec' | 'build' }} what
- * @param {{ config: object, where?: { proposals: string }, hooks?: import('./hooks.js').Hooks | null, session: { login: string, userId: string } | null, auth: { store: null | (() => Promise<import('node:sqlite').DatabaseSync>), forgeFor: Function, record: Function }, now?: () => number, publicHost?: string | null, publicOrigin?: string | null }} ctx
+ * @param {{ config: object, where?: { proposals: string }, hooks?: import('./hooks.js').Hooks | null, session: { login: string, userId: string } | null, auth: { store: null | (() => Promise<import('node:sqlite').DatabaseSync>), forgeFor: Function, record: Function }, now?: () => number, landWaitsMs?: readonly number[], publicHost?: string | null, publicOrigin?: string | null }} ctx `landWaitsMs`: the tests' own `LAND_WAITS_MS`
  * @param {(status: number, body: object, headers?: object) => void} send
  */
 export async function serveAction(req, res, what, ctx, send) {
@@ -268,7 +303,13 @@ export async function serveAction(req, res, what, ctx, send) {
     } else if (action === 'merge') {
       const method = mergeMethodOf(config);
       request.method = method;
-      const landed = await landPull({ forge, config, where: ctx.where, hooks: ctx.hooks, auth }, n, /** @type {string} */ (sha), session.login);
+      let landed;
+      try {
+        landed = await landWhenChecked({ forge, config, where: ctx.where, hooks: ctx.hooks, auth }, n, /** @type {string} */ (sha), session.login, ctx.landWaitsMs ?? LAND_WAITS_MS);
+      } catch (err) {
+        if (err instanceof ForgeError && err.checking) request.commented = await sayNotLanded(forge, n, /** @type {string} */ (sha), err.message);
+        throw err;
+      }
       out = { status: 200, body: { ok: true, merged: true, number: n, sha: landed.sha, head: sha, method } };
     } else {
       const pull = await forge.pull(n);

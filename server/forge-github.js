@@ -284,7 +284,7 @@ export function createGitHubForge(forge, { token = null, fetch, apiUrl, timeoutM
     async readiness(n, sha) {
       const { body: p } = await client.request('GET', `repos/${repo}/pulls/${n}`, { what: pullWhat(n) });
       const state = p.mergeable_state;
-      if (state === 'unknown' || state === undefined || state === null) return { ready: false, why: 'GitHub is still working out whether it can be merged; try again in a moment' };
+      if (state === 'unknown' || state === undefined || state === null) return { ready: false, checking: true, why: 'GitHub is still working out whether it can be merged; try again in a moment' };
       if (state === 'dirty') return { ready: false, why: 'it has conflicts with its base' };
       if (state === 'behind') return { ready: false, why: 'its branch is behind its base; update it first' };
       if (state === 'blocked') return { ready: false, why: 'GitHub\'s branch protection is not met yet (a required check or review)' };

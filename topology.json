@@ -11930,7 +11930,19 @@
       "to": "core-explorer-words-model",
       "dashed": true,
       "label": "imports"
+    },
+    {
+      "from": "core-server-forge-actions",
+      "to": "core-server-defuse",
+      "dashed": true,
+      "label": "imports"
+    },
+    {
+      "from": "core-server-forge-actions",
+      "to": "core-server-reviews",
+      "dashed": true,
+      "label": "imports"
     }
   ],
-  "updatedAt": "2026-12-07T09:10:45.780Z"
+  "updatedAt": "2026-12-24T00:03:37.731Z"
 }

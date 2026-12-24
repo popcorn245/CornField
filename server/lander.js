@@ -31,9 +31,11 @@
  *   behind its base                   with `fast-forward-only`: the forge is asked to rebase it, and the next look finds the new
  *                                     head (above). So the commit that lands is always one the checks ran on
  *   green, not a draft, mergeable     lands, pinned to the approved sha
+ *   green, but the forge does not     waits up to `CHECKING_MS`, since a forge still checking (Forgejo, just after the base moved)
+ *   say it can be merged              says the same as one that found a conflict; then left open, saying so
  *   the time is up                    left open: timed out
  *
- * and otherwise (checks still running, the forge still working out mergeability, a forge that did not answer) it waits.
+ * and otherwise (checks still running, a forge that did not answer) it waits.
  *
  * **As the approver.** It lands with the approver's own forge token, the newest live sign-in of that forge user
  * (`auth.forgeForUser`, as the review API posts a review), asked who they are and whether they still maintain the repo just
@@ -41,7 +43,8 @@
  *
  * **Says so.** A landing that is cancelled or left open (and one a maintainer cancels) posts one comment on the PR as the
  * approver, through the review's comment call (`postNote`, server/reviews.js) with its mentions and references defused (server/defuse.js:
- * a check's name is the forge's, not ours). Every state change is a row in `actions` (`action: 'landing'`; a landing itself is the
+ * a check's name is the forge's, not ours). A landing left open is also said on the review page and in the node panel (`notLanded`),
+ * until the head moves or it is approved again. Every state change is a row in `actions` (`action: 'landing'`; a landing itself is the
  * `merge` row Land it writes, with `via: 'approval'`). A landing posts no comment: the merge is its own news.
  */
 
@@ -59,6 +62,8 @@ export const FAST_FOR_MS = 5 * 60_000;
 export const SLOW_POLL_MS = 60_000;
 /** How long a landing waits for its checks before it is left open */
 export const TIMEOUT_MS = 60 * 60_000;
+/** How long a landing whose checks are green waits for the forge to say that it can be merged */
+export const CHECKING_MS = 10 * 60_000;
 /** The most of a check's name that goes into a comment */
 const NAME_MAX = 80;
 
@@ -93,6 +98,8 @@ export function createLander({ config, where, auth, hooks = null, now = Date.now
   const jobs = new Map();
   /** The approvals that started no landing, waiting on other proposals of their PR, by pull request (#301) */
   const waits = new Map();
+  /** The landings left open, by pull request, for the review page to say why */
+  const left = new Map();
   /** The looks in flight, so a test (and a shutdown) can wait for them */
   const looking = new Set();
   let closed = false;
@@ -121,6 +128,7 @@ export function createLander({ config, where, auth, hooks = null, now = Date.now
     job.over = true;
     if (job.timer !== null) timer.clearTimeout(job.timer);
     if (jobs.get(job.pull) === job) jobs.delete(job.pull);
+    if (state === 'left-open') left.set(job.pull, { pull: job.pull, slug: job.slug, sha: job.sha, why, by: job.login, at: iso(now()) });
     await setState(job, state);
     await audit(job, { state, ...request }, null, { state, why });
     if (forge && comment) {
@@ -170,6 +178,7 @@ export function createLander({ config, where, auth, hooks = null, now = Date.now
   async function hold(forge, { pull, slug, sha, who }, others) {
     const had = waits.get(pull);
     const same = had && had.sha === sha && had.others.join('\n') === others.join('\n');
+    left.delete(pull);
     waits.set(pull, { pull, slug, sha, others, by: who.login, since: iso(now()) });
     if (same) return;
     const job = { pull, slug, sha, login: who.login };
@@ -195,6 +204,7 @@ export function createLander({ config, where, auth, hooks = null, now = Date.now
     if (job.over || closed) return true;
     const from = job.sha;
     job.sha = head.toLowerCase();
+    job.checkingSince = null;
     (await auth.store()).prepare("UPDATE landings SET sha = ? WHERE repo = ? AND pull = ? AND sha = ? AND state = 'pending'").run(job.sha, repo, job.pull, from);
     await audit(job, { state: 'pending', from }, null, { state: 'pending', why: 'rebased onto its base, waiting for the checks' });
     return true;
@@ -229,7 +239,10 @@ export function createLander({ config, where, auth, hooks = null, now = Date.now
       const checks = await forge.checks(pull.head.sha);
       const red = checks.filter((c) => c.state === 'failure' || c.state === 'cancelled');
       if (red.length) return leftOpen(job, red.map((c) => `${oneLine(c.name, NAME_MAX)} ${c.state === 'failure' ? 'failed' : 'was cancelled'}`).join('; '), forge);
-      if (pull.draft || !isGreen(checks)) return;
+      if (pull.draft || !isGreen(checks)) {
+        job.checkingSince = null;
+        return;
+      }
       // The approver, now: their sign-in is theirs, and a maintainer is what lands
       const me = await forge.me();
       if (String(me.id) !== job.userId) return end(job, 'left-open', 'sign in to land');
@@ -279,6 +292,11 @@ export function createLander({ config, where, auth, hooks = null, now = Date.now
   async function merging(job, forge, err) {
     if (!(err instanceof ForgeError)) throw err;
     if (err.code === 'unauthorized') return end(job, 'left-open', 'sign in to land');
+    if (err.checking) {
+      job.checkingSince ??= now();
+      if (now() - job.checkingSince < CHECKING_MS) return;
+      return leftOpen(job, `its checks passed, but after ${Math.round(CHECKING_MS / 60_000)} minutes it still could not be merged. ${oneLine(err.message, 300).replace(/\.$/, '')}`, forge);
+    }
     if (err.code === 'not-green' || err.code === 'rate-limited' || err.code === 'unavailable') return;
     if (err.code === 'conflict') {
       const pull = await forge.pull(job.pull);
@@ -321,7 +339,7 @@ export function createLander({ config, where, auth, hooks = null, now = Date.now
 
   /** Starts waiting for a landing; the first look is made at once */
   function begin(row) {
-    const job = { ...row, pull: row.pull, userId: row.user_id, over: false, looking: false, timer: null };
+    const job = { ...row, pull: row.pull, userId: row.user_id, over: false, looking: false, timer: null, checkingSince: null };
     const had = jobs.get(job.pull);
     if (had) {
       // Approved again: the newer approval replaces the older (its sha, its approver)
@@ -329,6 +347,7 @@ export function createLander({ config, where, auth, hooks = null, now = Date.now
       if (had.timer !== null) timer.clearTimeout(had.timer);
     }
     jobs.set(job.pull, job);
+    left.delete(job.pull);
     return job;
   }
 
@@ -408,6 +427,16 @@ export function createLander({ config, where, auth, hooks = null, now = Date.now
   }
 
   /**
+   * Why the landing an approval of PR `pull` began at head `sha` was left open, or null: said until the head moves or it is
+   * approved again. Kept in this process only; the comment on the PR and the audit row outlive a restart.
+   * @returns {{ pull: number, slug: string, sha: string, why: string, by: string, at: string } | null}
+   */
+  function notLanded(pull, sha) {
+    const l = left.get(pull);
+    return l && (sha === undefined || l.sha === String(sha).toLowerCase()) ? { ...l } : null;
+  }
+
+  /**
    * A maintainer stops a landing. Posts the one comment, as them. False when nothing was waiting.
    * @param {number} pull
    * @param {{ forge: import('./forge.js').Forge, login: string }} by
@@ -432,9 +461,10 @@ export function createLander({ config, where, auth, hooks = null, now = Date.now
     for (const job of jobs.values()) if (job.timer !== null) timer.clearTimeout(job.timer);
     jobs.clear();
     waits.clear();
+    left.clear();
   }
 
-  return { start, resume, pending, waiting, cancel, idle, close };
+  return { start, resume, pending, waiting, notLanded, cancel, idle, close };
 }
 
 /** @typedef {ReturnType<typeof createLander>} Lander */
@@ -468,7 +498,7 @@ export async function serveLanding(req, what, ctx) {
   if (!session) return { status: 403, body: { ok: false, error: 'Landing on approval is for the signed-in maintainer: set up sign-in first (docs/sign-in.md).', code: 'forbidden' } };
   if (!what.cancel) {
     if (req.method !== 'GET' && req.method !== 'HEAD') return { status: 405, body: { ok: false, error: 'Ask what is waiting with GET.', code: 'invalid' }, headers: { Allow: 'GET, HEAD' } };
-    return { status: 200, body: { ok: true, enabled: lander !== null, landing: lander ? lander.pending(what.n) : null } };
+    return { status: 200, body: { ok: true, enabled: lander !== null, landing: lander ? lander.pending(what.n) : null, notLanded: lander ? lander.notLanded(what.n) : null } };
   }
   if (req.method !== 'POST') return { status: 405, body: { ok: false, error: 'Cancelling is done with POST.', code: 'invalid' }, headers: { Allow: 'POST' } };
   try {

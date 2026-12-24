@@ -52,7 +52,7 @@
 import { expandSheet, isPhone } from '../engine/sheets.js';
 import { reviewParts, sendBackProblem, reviewBody, editsHint, isReviewable } from '../review-model.js';
 import {
-  HOLD_MS, NAMELESS_PROPOSAL, decide, askReasons, askWords, newReasons, sendBackLine, sendBackDecision, refusalWords, holdWords, holdStartWords, holdCancelledWords, editsSentWords,
+  HOLD_MS, NAMELESS_PROPOSAL, decide, askReasons, askWords, newReasons, sendBackLine, sendBackDecision, refusalWords, holdWords, holdStartWords, holdCancelledWords, editsSentWords, notLandedWords,
 } from '../decision-model.js';
 import { pullNumberOf } from '../proposal-model.js';
 import { announce } from '../engine/keyboard.js';
@@ -251,8 +251,12 @@ export function mount(root, inst, options = {}) {
     // A landing that waits on this PR: Cancel landing, brought here from the Work list (D3)
     const landing = q('[data-review-landing]');
     const landingNow = ui.reviewable && ui.facts && ui.facts.landing ? ui.facts.landing : null;
-    landing.hidden = !landingNow;
-    if (landingNow) q('[data-review-landing-text]').textContent = `Landing on approval waits for PR #${ui.facts.pull.number} to be ready and green.`;
+    // or one that was left open at this head: why, with nothing to cancel
+    const notLanded = ui.reviewable && !landingNow ? notLandedWords(ui.facts) : '';
+    landing.hidden = !landingNow && !notLanded;
+    landing.dataset.cornState = notLanded ? 'failure' : 'waiting';
+    q('[data-review-cancel-landing]').hidden = !landingNow;
+    q('[data-review-landing-text]').textContent = landingNow ? `Landing on approval waits for PR #${ui.facts.pull.number} to be ready and green.` : notLanded;
   }
 
   // The words are set as text and attributes, never parsed as HTML (a brand's `strings`, engine/strings.js)
