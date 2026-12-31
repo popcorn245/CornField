@@ -659,7 +659,7 @@ export function createRuns({ config, where, auth, hooks = null, now = Date.now, 
       if (String(me.id) !== who.userId) throw new Refused(403, 'The forge says this sign-in is someone else now; sign in again.', 'forbidden');
       // A spec approver's approval may start the run the config asks for on it (agents.on['spec.approved']) when `proposals.approvers.builds` is on; no other request is theirs
       const permission = await forge.permission(repo, me.login);
-      const byApproval = ctx.trigger?.event === 'spec.approved' && config.approvers?.builds === true && isApprover(forge.approvers, me.login, permission);
+      const byApproval = ctx.trigger?.event === 'spec.approved' && config.approvers?.builds === true && isApprover(forge.approvers, me.login, permission, me.id);
       if (!isMaintainer(permission) && !byApproval) throw new Refused(403, `Only the repo's maintainers ask for agent runs; ${me.login} is not one now.`, 'forbidden');
       if (requestedBy !== undefined && lower(requestedBy) !== lower(me.login)) throw new Refused(400, `"requestedBy" is who asks: ${me.login}. Leave it out; it is filled in.`, 'invalid');
       if (me.login !== who.login) { made = build(me.login); runId = made.runId; Object.assign(asked, { runId }); }

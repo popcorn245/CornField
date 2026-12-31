@@ -358,16 +358,27 @@ describe('what the adapters share', () => {
 
   const opened = [];
   afterAll(async () => { for (const f of opened) await f.close(); });
-  it('folder(): plain files apart from links, submodules and folders; [] when it is not there', async () => {
-    const at = (type, name, more = {}) => ({ type, path: `docs/${name}`, name, ...more });
-    const forge = await (async () => { const fake = await fakeForge({
-      'GET /repos/owner/name/contents/docs?ref=main': { body: [at('file', 'a.md', { submodule_git_url: null }), at('symlink', 'link.md'), at('submodule', 'sub'), at('file', 'sub2', { submodule_git_url: 'https://example.test/x.git' }), at('dir', 'more')] },
-      'GET /repos/owner/name/contents/a.md?ref=main': { body: { type: 'file', path: 'a.md' } },
-    }); opened.push(fake); return createForge({ type: 'github', url: 'https://github.com', repo: 'owner/name' }, { token: TOKEN, apiUrl: fake.url }); })();
-    expect(await forge.folder('main', 'docs')).toEqual([['a.md', true], ['link.md', false], ['sub', false], ['sub2', false], ['more', false]].map(([n, plain]) => ({ path: `docs/${n}`, plain })));
-    expect(await forge.folder('main', 'none')).toEqual([]);
-    await forgeError(() => forge.folder('main', 'a.md'), 'invalid');
-    await forgeError(() => forge.folder('main', '../out'), 'invalid');
+  it('a list that must be whole is an error when it does not end, not its first part', async () => {
+    const on = async (routes) => { const fake = await fakeForge(routes); opened.push(fake); return createForge({ type: 'github', url: 'https://github.com', repo: 'owner/name' }, { token: TOKEN, apiUrl: fake.url }); };
+    const endless = (p) => ({ [`GET /repos/owner/name/${p}?per_page=100`]: { headers: { link: `<{origin}/repos/owner/name/${p}?per_page=100>; rel="next"` }, body: [] } });
+    const forge = await on({ ...endless('pulls/7/files'), ...endless('issues/7/comments') });
+    await forgeError(() => forge.pullFiles(7), 'too-large');
+    await forgeError(() => forge.comments(7), 'too-large');
+  });
+
+  it('mergeBase() and tree(): from the commit, and an error when the list is cut off', async () => {
+    const on = async (routes) => { const fake = await fakeForge(routes); opened.push(fake); return createForge({ type: 'github', url: 'https://github.com', repo: 'owner/name' }, { token: TOKEN, apiUrl: fake.url }); };
+    const [x, y, z] = ['a', 'b', 'c'].map((c) => c.repeat(40));
+    const forge = await on({
+      [`GET /repos/owner/name/compare/main...${x}`]: { body: { merge_base_commit: { sha: y } } },
+      [`GET /repos/owner/name/git/trees/${x}`]: { body: { truncated: false, tree: [{ path: 'a.md', type: 'blob', mode: '100644', sha: z, size: 3 }] } },
+      [`GET /repos/owner/name/git/trees/${y}`]: { body: { truncated: true, tree: [] } },
+    });
+    expect(await forge.mergeBase('main', x)).toBe(y);
+    expect(await forge.mergeBase('main', z)).toBe(null);
+    expect(await forge.tree(x)).toEqual([{ name: 'a.md', type: 'blob', mode: '100644', sha: z }]);
+    await forgeError(() => forge.tree(y), 'too-large');
+    await forgeError(() => forge.tree('main'), 'invalid');
   });
 
   it('fileBytes takes the limit from its options, 5 MB when none, and passes it down', async () => {

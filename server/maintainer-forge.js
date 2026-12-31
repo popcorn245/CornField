@@ -13,15 +13,15 @@ export const MAX_CANDIDATES = 5;
 const iso = (ms) => new Date(ms).toISOString();
 
 /**
- * The forge as the newest live sign-in of a user who is a maintainer now, and their login, or null when there is none: the sign-ins are
- * tried newest first, at most `MAX_CANDIDATES` users, and a token the forge refuses passes to the next. The token is only asked who it is and
+ * The forge as the newest live sign-in of a user who is a maintainer now, and their login, or null when there is none: the sign-ins of
+ * maintainers (as last asked) are tried newest first, at most `MAX_CANDIDATES` users, and a token the forge refuses passes to the next. The token is only asked who it is and
  * what it may do on the repo. Shared with the triggers (server/triggers.js), which confirm a commenter with it.
  * @param {{ auth: { store: () => Promise<import('node:sqlite').DatabaseSync>, forgeForUser: (userId: string) => Promise<import('./forge.js').Forge> }, repo: string, now?: () => number }} opts
  * @returns {Promise<{ forge: import('./forge.js').Forge, login: string } | null>}
  */
 export async function findMaintainerForge({ auth, repo, now = Date.now }) {
-  const rows = /** @type {{ user_id: string }[]} */ ((await auth.store()).prepare("SELECT user_id FROM sessions WHERE token <> '' AND expires_at > ? ORDER BY created_at DESC, rowid DESC").all(iso(now())));
-  const users = [...new Set(rows.map((r) => r.user_id))].slice(0, MAX_CANDIDATES);
+  const rows = /** @type {{ user_id: string, permission: string }[]} */ ((await auth.store()).prepare("SELECT user_id, permission FROM sessions WHERE token <> '' AND expires_at > ? ORDER BY created_at DESC, rowid DESC").all(iso(now())));
+  const users = [...new Set(rows.filter((r) => isMaintainer(r.permission)).map((r) => r.user_id))].slice(0, MAX_CANDIDATES);
   for (const userId of users) {
     try {
       const forge = await auth.forgeForUser(userId);

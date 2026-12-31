@@ -41,14 +41,14 @@
  */
 
 import { ForgeError, isMaintainer } from './forge.js';
-import { isApprover, outsideFiles, outsideWords } from './approvers.js';
+import { approverProblem, isApprover } from './approvers.js';
 import { PROPOSAL_FILE } from './files.js';
 import { findPullProposal, forgeWords, forgetReviewState, readPullProposal } from './proposal-pulls.js';
 import { hashPullMockups } from './mockups.js';
-import { latestReview, postReview, proposalHash, validateReview } from './reviews.js';
+import { latestReview, postReview, proposalHash, standingSendBack, validateReview } from './reviews.js';
 import { forgetDecision } from './decision.js';
 import { Refused, countAttempt, throttle } from './throttle.js';
-import { proposalPayload } from './hooks.js';
+import { byApprover, proposalPayload } from './hooks.js';
 
 const SHA256 = /^[0-9a-f]{64}$/;
 const MAX_PULL = 999_999_999;
@@ -64,7 +64,6 @@ const MAX_PULL = 999_999_999;
  * @property {import('./reviews.js').ApiVia} [via] set when the review came through the API: the token it came with
  * @property {import('./hooks.js').Hooks | null} [hooks] the event hooks (server/hooks.js): `spec.approved` or `spec.sentBack` after a post
  * @property {import('./lander.js').Lander | null} [lander] landing on approval (server/lander.js), set only when the config says `proposals.approveLands`
- * @property {readonly string[]} [approverPaths] the only folders a pull request may touch for a spec approver to approve it (config `proposals.approvers.paths`)
  * @property {boolean} [requireSha256] the caller must name the version it read (the API does; the button reads the head itself)
  * @property {() => string | null | Promise<string | null>} [stillAllowed] asked once more just before the post, after every
  *   forge call: null to go on, or the words for why not (the API's token was revoked or expired meanwhile), refused 403
@@ -122,7 +121,7 @@ export async function submitReview(ctx, { pull, slug, review, sha256 = null, hea
     if (String(me.id) !== who.userId) throw new Refused(403, 'The forge says this sign-in is someone else now; sign in again.', 'forbidden');
     const permission = await forge.permission(repo, me.login);
     const maintains = isMaintainer(permission);
-    if (!maintains && !isApprover(forge.approvers, me.login, permission)) throw new Refused(403, `${me.login} no longer maintains this repo, so the forge would not count the review.`, 'forbidden');
+    if (!maintains && !isApprover(forge.approvers, me.login, permission, me.id)) throw new Refused(403, `${me.login} no longer maintains this repo, so the forge would not count the review.`, 'forbidden');
 
     const entry = await findPullProposal(forge, ctx.where, slug, pull);
     if (!entry) throw new Refused(404, `Pull request #${pull} is not open or does not hold the proposal ${slug}.`, 'not-found');
@@ -132,10 +131,13 @@ export async function submitReview(ctx, { pull, slug, review, sha256 = null, hea
     if (typeof headSha === 'string' && headSha.toLowerCase() !== String(entry.sha).toLowerCase()) throw new Refused(409, `Pull request #${pull} was pushed to since you looked (its head is ${String(entry.sha).slice(0, 7)} now, not ${headSha.slice(0, 7)}); nothing was posted. Look at it again, then review that.`, 'conflict');
 
     let checkedReview = checked.value;
-    // A spec approver approves specs only: a pull request that also touches anything else is a maintainer's (server/approvers.js)
+    // A spec approver approves specs only, and never over a maintainer's no at the same commit (server/approvers.js)
     if (!maintains && checkedReview.verdict === 'approved') {
-      const outside = await outsideFiles(forge, ctx.approverPaths ?? [], pull, entry.sha);
-      if (outside.length) throw new Refused(403, `Pull request #${pull} also changes ${outsideWords(outside)}, so a maintainer approves it.`, 'forbidden');
+      const problem = await approverProblem(forge, pull, entry.sha);
+      if (problem) throw new Refused(403, `Pull request #${pull} ${problem}, so a maintainer approves it.`, 'forbidden');
+      const back = await standingSendBack(forge, slug, entry.sha, await forge.comments(pull));
+      if (back) throw new Refused(409, `${back.by} sent ${slug} back as it is now; a maintainer approves it, or it changes first.`, 'conflict');
+      if (await ctx.lander?.stopped(pull, entry.sha)) throw new Refused(409, `A maintainer stopped the landing of pull request #${pull} as it is now; a maintainer approves it, or it changes first.`, 'conflict');
     }
     if (checkedReview.verdict === 'approved') {
       checkedReview = { ...checkedReview, proposal: head };
@@ -156,12 +158,12 @@ export async function submitReview(ctx, { pull, slug, review, sha256 = null, hea
         return { ...standing, posted: false };
       }
     }
-    const posted = await postReview(forge, pull, slug, checkedReview, { login: me.login, record, via });
+    const posted = await postReview(forge, pull, slug, checkedReview, { login: me.login, record, via, head: entry.sha });
     forgetReviewState(ctx.where, pull); // the listing's review state for this PR is read again (spec 0010)
     forgetDecision(ctx.where, pull); // and the line above Approve: an approval can start a landing
     // The one place a review is posted, so the button and the API fire the same event; the actor is who the forge says
     // the poster is (with the API, the token's owner), never a name the caller sent
-    ctx.hooks?.emit(posted.verdict === 'approved' ? 'spec.approved' : 'spec.sentBack', () => proposalPayload(forge, ctx.where, entry, { actor: me.login, note: checkedReview.note, edits: checkedReview.edits }));
+    ctx.hooks?.emit(posted.verdict === 'approved' ? 'spec.approved' : 'spec.sentBack', () => proposalPayload(forge, ctx.where, entry, { actor: me.login, note: checkedReview.note, edits: checkedReview.edits, ...(maintains ? {} : byApprover(forge.approverRules)) }));
     if (posted.verdict === 'approved' && ctx.lander) {
       const { lander } = ctx;
       Promise.resolve()

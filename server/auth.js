@@ -478,8 +478,8 @@ export function createAuth(config, { env = process.env, now = Date.now, fetch: d
   const iso = (ms) => new Date(ms).toISOString();
   const approvers = config.approvers?.logins ?? [];
   /** Who comes in, and so whose forge token is kept: the maintainers, and the spec approvers the config lists */
-  const comesIn = (login, permission) => isMaintainer(permission) || isApprover(approvers, login, permission);
-  const forgeWith = (token) => createForge({ ...forgeConfig, approvers: forgeOf(config)?.approvers ?? [] }, { token, ...forgeOptions });
+  const comesIn = (login, permission, id) => isMaintainer(permission) || isApprover(approvers, login, permission, id);
+  const forgeWith = (token) => createForge({ ...forgeConfig, approvers: forgeOf(config)?.approvers, approverRules: forgeOf(config)?.approverRules }, { token, ...forgeOptions });
   /** Session ids whose forge token is being renewed right now: one renewal per session, however many calls wait on it */
   const renewals = new Map();
   /**
@@ -560,7 +560,7 @@ export function createAuth(config, { env = process.env, now = Date.now, fetch: d
   }
 
   /** @returns {Session} */
-  const sessionOf = (row) => ({ login: row.login, userId: row.user_id, permission: row.permission, admin: isMaintainer(row.permission), approver: !isMaintainer(row.permission) && isApprover(approvers, row.login, row.permission), row });
+  const sessionOf = (row) => ({ login: row.login, userId: row.user_id, permission: row.permission, admin: isMaintainer(row.permission), approver: !isMaintainer(row.permission) && isApprover(approvers, row.login, row.permission, row.user_id), row });
 
   /**
    * The session of a request with its permission asked again when it is due. A session that keeps no token (someone
@@ -585,7 +585,7 @@ export function createAuth(config, { env = process.env, now = Date.now, fetch: d
         return { session: null };
       }
       const permission = await forge.permission(forgeConfig.repo, user.login);
-      const keep = comesIn(user.login, permission);
+      const keep = comesIn(user.login, permission, user.id);
       // The token is not written back when it is kept: a renewal during these calls has stored a newer one
       const file = await store();
       const kept = /** @type {SessionRow | undefined} */ (file.prepare('SELECT * FROM sessions WHERE id = ?').get(row.id));
@@ -838,7 +838,7 @@ export function createAuth(config, { env = process.env, now = Date.now, fetch: d
     const file = await store();
     for (const old of file.prepare('SELECT * FROM sessions WHERE expires_at <= ?').all(iso(at))) await endRow(/** @type {SessionRow} */ (old));
     // Only the token of someone who comes in is kept (a maintainer, a spec approver); anyone else's is revoked at once (they are asked again at their next sign-in)
-    const keep = comesIn(user.login, permission);
+    const keep = comesIn(user.login, permission, user.id);
     const id = macOf(keys.mac, value);
     file.prepare('INSERT INTO sessions (id, forge, user_id, login, token, permission, created_at, checked_at, expires_at, refresh_token, token_expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
       .run(id, forgeConfig.type, String(user.id), user.login, keep ? sealFor(id, 'token', token) : NO_TOKEN, permission, iso(at), iso(at), iso(at + sessionMs),

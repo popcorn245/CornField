@@ -195,6 +195,8 @@ export const DEFAULTS = Object.freeze({
 const KEYS = Object.keys(DEFAULTS);
 /** The keys of `proposals` when it is an object: the folder, and whether an approval also lands the spec PR (opt-in, off unless true) */
 export const PROPOSALS_KEYS = Object.freeze(['dir', 'approveLands', 'approvers']);
+/** A forge login, as `proposals.approvers.logins` names one */
+const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,98})$/;
 /** The keys of `proposals.approvers`: who besides the maintainers may approve specs, and the only folders a spec they approve may touch */
 export const APPROVERS_KEYS = Object.freeze(['logins', 'paths', 'builds']);
 /** The keys of `words` (spec 0013): only where the glossary is */
@@ -439,7 +441,7 @@ export function configProblems(c) {
         else {
           for (const k of Object.keys(who)) if (!APPROVERS_KEYS.includes(k)) out.push(`proposals.approvers.${k}: the keys are ${APPROVERS_KEYS.join(', ')}.`);
           if (who.builds !== undefined && typeof who.builds !== 'boolean') out.push('proposals.approvers.builds is true or false: whether an approval of theirs starts the run agents.on asks for.');
-          if (!Array.isArray(who.logins) || !who.logins.length || who.logins.length > 50 || !who.logins.every((l) => typeof l === 'string' && /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,98})$/.test(l))) out.push('proposals.approvers.logins is a list of 1 to 50 forge logins.');
+          if (!Array.isArray(who.logins) || !who.logins.length || who.logins.length > 50 || !who.logins.every((l) => LOGIN.test(typeof l === 'string' ? l : isObject(l) && typeof l.login === 'string' && Object.keys(l).every((k) => k === 'login' || k === 'id') && Number.isSafeInteger(l.id) && l.id > 0 ? l.login : ''))) out.push('proposals.approvers.logins is a list of 1 to 50 forge logins, each "sam" or { login: "sam", id: 1234 } (the forge\'s id for the account).');
           if (!Array.isArray(who.paths) || !who.paths.length || !who.paths.every((p) => inRepo(p) && /^[A-Za-z0-9_][\w.-]*(?:\/[\w.-]+)*\/?$/.test(p) && !p.split('/').includes('.'))) out.push('proposals.approvers.paths is a list of folders inside the repo, written relative to it, like "docs/specs": a pull request that touches anything else is a maintainer\'s to approve.');
         }
       }

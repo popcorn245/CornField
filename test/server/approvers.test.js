@@ -6,14 +6,16 @@
  *
  *   - the approver comes in, reads, and approves: the review counts, the spec lands with a maintainer's sign-in (never the approver's
  *     token, which could not) and the run the config asks for on an approval starts, in the approver's name
- *   - a pull request with one file outside the folders, by its new name or its old, is refused before anything is posted; one that gains
- *     such a file after the approval is not landed
+ *   - a pull request with one file outside the folders, by its new name or its old, is refused before anything is posted, from what its commit
+ *     holds; a new head, or another branch to go into, is not landed on the old approval
+ *   - a maintainer's send-back or stopped landing at a head is not an approver's to overrule, through cornfield or by hand
  *   - with no maintainer signed in the landing waits; the approver taken off the list is out at once
  *   - every other write, the tokens and the repo's proxied paths are refused, and a reader who is not listed never comes in
  * No real forge, app or token.
  */
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -23,7 +25,11 @@ import { createCornfieldServer } from '../../server/server.js';
 // @ts-expect-error plain JS module, no declarations
 import { loadConfig } from '../../core/config.js';
 // @ts-expect-error plain JS module, no declarations
-import { approverMay, isApprover, outsideFiles } from '../../server/approvers.js';
+import { MAX_APPROVER_FILES, approverMay, approverProblem, isApprover } from '../../server/approvers.js';
+// @ts-expect-error plain JS module, no declarations
+import { reviewComment, proposalHash } from '../../server/reviews.js';
+// @ts-expect-error plain JS module, no declarations
+import { ForgeError } from '../../server/forge.js';
 import { SAMPLE } from '../helpers.js';
 import { fakeForge } from './fake-forge.js';
 
@@ -35,6 +41,28 @@ const PATH = `docs/specs/proposals/${SLUG}.json`;
 const HEAD = `${'a'.repeat(39)}1`;
 const TEXT = `${JSON.stringify({ version: 1, title: 'Meals', summary: 'Plan the week.', nodes: { add: [{ id: 'page-meals', label: '/meals', type: 'page', parent: 'app-a' }] } }, null, 2)}\n`;
 const PEOPLE = { 'tok-maint': { id: 1001, login: 'maintainer-one', maintain: true }, 'tok-friend': { id: 1005, login: 'approver-five', maintain: false }, 'tok-reader': { id: 1006, login: 'reader-six', maintain: false } };
+const NEXT = `${'c'.repeat(39)}2`;
+const BASE = 'b'.repeat(40);
+const OLD = { 'README.md': 'read me', 'AGENTS.md': 'rules', 'apps/a/server.js': 'run()', 'docs/specs/0001-old.md': 'old', 'docs/guide.md': 'guide' };
+
+/** A repo's files as git keeps them: one tree for each folder, by a sha made from what it holds. A file is its text, or { text, mode, type }. */
+function gitTrees() {
+  const trees = new Map();
+  const sha = (v) => createHash('sha1').update(JSON.stringify(v)).digest('hex');
+  const tree = (files) => {
+    const here = new Map();
+    for (const [name, file] of Object.entries(files)) {
+      const at = name.indexOf('/');
+      if (at < 0) here.set(name, { path: name, mode: file.mode ?? '100644', type: file.type ?? 'blob', sha: sha(file.text ?? file) });
+      else here.set(name.slice(0, at), { ...(here.get(name.slice(0, at)) ?? {}), [name.slice(at + 1)]: file });
+    }
+    const entries = [...here].map(([name, v]) => (typeof v.sha === 'string' ? v : { path: name, mode: '040000', type: 'tree', sha: tree(v) }));
+    const id = sha(entries);
+    trees.set(id, entries);
+    return id;
+  };
+  return { trees, commit: (at, files) => trees.set(at, trees.get(tree(files))) };
+}
 const byLogin = (login) => Object.values(PEOPLE).find((p) => p.login === login);
 
 function raw(port, method, target, { headers = {}, body } = {}) {
@@ -69,6 +97,9 @@ describe('spec approvers', () => {
   let proxied;
   let config;
   let world;
+  let git;
+  let told;
+  let hook;
   let timers;
   let clock = Date.parse('2026-11-03T09:00:00Z');
 
@@ -83,19 +114,23 @@ describe('spec approvers', () => {
     if (!target.startsWith(GH)) return { status: 404, body: { message: 'Not Found' } };
     const url = new URL(target.slice(GH.length) || '/', 'http://x');
     const p = decodeURIComponent(url.pathname);
-    if (method === 'GET' && p === '/') return { body: { id: 1, full_name: 'owner/name', permissions: { admin: false, maintain: me.maintain, push: me.maintain, triage: me.maintain, pull: true } } };
+    if (method === 'GET' && p === '/') return { body: { id: 1, full_name: 'owner/name', default_branch: 'main', permissions: { admin: false, maintain: me.maintain, push: me.maintain, triage: me.maintain, pull: true } } };
     // The forge tells only a maintainer what somebody else may do, and only a maintainer merges
     const who = /^\/collaborators\/([^/]+)\/permission$/.exec(p);
     if (who) return me.maintain ? { body: { permission: 'read', role_name: byLogin(who[1])?.maintain ? 'maintain' : 'read', user: { login: who[1] } } } : { status: 403, body: { message: 'Must have push access' } };
     if (method === 'PUT' && p === '/pulls/40/merge') {
-      if (!me.maintain) return { status: 403, body: { message: 'Forbidden' } };
+      if (!me.maintain || world.refuse) return { status: 403, body: { message: 'Forbidden' } };
       world.merges.push({ as: me.login, ...JSON.parse(req.body) });
       Object.assign(world.pull, { state: 'closed', merged_at: new Date(clock).toISOString() });
       return { body: { sha: 'f'.repeat(40), merged: true } };
     }
     if (method === 'GET' && p === '/pulls/40') return { body: { ...world.pull, mergeable_state: 'clean' } };
     if (method === 'GET' && p === '/pulls') return { body: world.pull.state === 'open' ? [world.pull] : [] };
-    if (method === 'GET' && p === '/pulls/40/files') return { body: [{ filename: PATH, status: 'added' }, ...world.files] };
+    if (method === 'GET' && p === '/pulls/40/files') return { body: [{ filename: PATH, status: 'added' }] };
+    // What the pull request holds is read from its commit, wherever its own list of files stands
+    if (method === 'GET' && p.startsWith('/compare/')) return { body: { merge_base_commit: { sha: BASE } } };
+    const tree = /^\/git\/trees\/([0-9a-f]+)$/.exec(p);
+    if (method === 'GET' && tree) return git.trees.has(tree[1]) ? { body: { sha: tree[1], tree: git.trees.get(tree[1]), truncated: world.cut === true } } : { status: 404, body: { message: 'Not Found' } };
     if (method === 'GET' && p === '/issues/40/comments') return { body: world.comments };
     if (method === 'POST' && p === '/issues/40/comments') {
       const c = { id: 9100 + world.comments.length, user: { login: me.login, html_url: `https://github.example.com/${me.login}` }, body: JSON.parse(req.body).body, html_url: 'https://github.example.com/c', created_at: new Date(clock).toISOString(), updated_at: new Date(clock).toISOString() };
@@ -103,7 +138,6 @@ describe('spec approvers', () => {
       return { status: 201, body: c };
     }
     if (method === 'GET' && p === `/contents/${PATH}`) return { headers: { 'content-type': 'application/vnd.github.raw; charset=utf-8' }, body: TEXT };
-    if (method === 'GET' && p.startsWith('/contents/') && url.searchParams.get('ref') === HEAD) return { body: [{ filename: PATH }, ...world.files].map((f) => f.filename).filter((f) => f.slice(0, f.lastIndexOf('/')) === p.slice('/contents/'.length)).map((f) => ({ path: f, type: world.links.includes(f) ? 'symlink' : 'file' })) };
     if (method === 'GET' && /\/check-runs$/.test(p)) return { body: { check_runs: world.checks } };
     if (method === 'GET' && /^\/commits\/[0-9a-f]+\/status$/.test(p)) return { body: { statuses: [] } };
     if (method === 'GET') return { body: [] };
@@ -127,8 +161,15 @@ describe('spec approvers', () => {
     const d = new DatabaseSync(path.join(data, 'cornfield.db'), { readOnly: true });
     try { return d.prepare(sql).all(); } finally { d.close(); }
   };
+  /** What the head (or another commit) holds: the base, the spec's own files, and `more`; null takes a file away */
+  const holds = (more = {}, at = HEAD) => git.commit(at, Object.fromEntries(Object.entries({ ...OLD, [PATH]: TEXT, 'docs/specs/0040-meals.md': 'the spec', 'docs/ui/0040-meals.html': '<p>', ...more }).filter(([, v]) => v !== null)));
+  const wait = () => { world.checks = [{ id: 1, name: 'test', status: 'in_progress', conclusion: null }]; };
+  const pass = () => { world.checks = [{ id: 1, name: 'test', status: 'completed', conclusion: 'success' }]; };
+  const sendBack = (cookie) => { clock += 60_000; return ask(cookie, 'PUT', REVIEW, { verdict: 'notes', note: 'Not yet.', edits: [] }); };
   /** A landing of the approver's is over once its note is on the pull request; a test that ends before that would leave it to the next one's world */
   const noted = () => until('the note', () => world.comments.some((c) => /^Landed on the approval of approver-five/.test(c.body)));
+  /** An approval the approver wrote as a comment on the forge, not through cornfield */
+  const byHand = () => ({ id: 9500 + world.comments.length, user: { login: 'approver-five', id: 1005, html_url: 'https://github.example.com/approver-five' }, body: reviewComment(SLUG, { verdict: 'approved', note: '', edits: [], proposal: proposalHash(TEXT), mockups: [] }, { login: 'approver-five' }), html_url: 'https://github.example.com/c', created_at: new Date(clock).toISOString(), updated_at: new Date(clock).toISOString() });
   const fire = () => { for (const t of timers.filter((x) => !x.done)) { t.done = true; t.fn(); } };
   const open = async () => {
     const server = createCornfieldServer(config, { env: ENV, now: () => clock, landTimer: { setTimeout: (fn) => { const t = { fn, done: false }; timers.push(t); return t; }, clearTimeout: (t) => { if (t) t.done = true; } } });
@@ -139,19 +180,25 @@ describe('spec approvers', () => {
     fake = await fakeForge(new Proxy({}, { get: (_, key) => (typeof key === 'string' ? (req) => dispatch(key, req) : undefined) }));
     proxied = http.createServer((req, res) => res.end('the repo\'s own api'));
     proxied.port = await listen(proxied);
+    hook = http.createServer((req, res) => { let t = ''; req.on('data', (c) => { t += c; }); req.on('end', () => { told.push(JSON.parse(t)); res.end(); }); });
+    hook.port = await listen(hook);
   });
-  afterAll(async () => { await fake.close(); proxied.close(); });
+  afterAll(async () => { await fake.close(); proxied.close(); hook.close(); });
   beforeEach(async () => {
     clock += 60 * 60_000;
     timers = [];
     world = {
       pull: { number: 40, title: 'Meals spec', state: 'open', draft: false, user: { login: 'agent-four', html_url: 'https://github.example.com/agent-four' }, labels: [], head: { ref: 'spec/meals', sha: HEAD }, base: { ref: 'main', sha: 'b'.repeat(40) }, html_url: 'https://github.example.com/owner/name/pull/40', body: '', created_at: '2026-11-01T09:00:00Z', updated_at: '2026-11-01T09:00:00Z', merged_at: null },
-      files: [{ filename: 'docs/specs/0040-meals.md', status: 'added' }, { filename: 'docs/ui/0040-meals.html', status: 'added' }],
-      links: [], comments: [], merges: [], checks: [{ id: 1, name: 'test', status: 'completed', conclusion: 'success' }],
+      comments: [], merges: [], checks: [{ id: 1, name: 'test', status: 'completed', conclusion: 'success' }],
     };
+    told = [];
+    git = gitTrees();
+    git.commit(BASE, OLD);
+    holds();
     data = fs.mkdtempSync(path.join(os.tmpdir(), 'cornfield-approvers-'));
     config = await loadConfig(SAMPLE, { env: { CORNFIELD_DATA: data } });
     Object.assign(config, { forge: { type: 'github', url: fake.url, repo: 'owner/name' }, publicUrl: 'http://127.0.0.1:3350', approveLands: true, approvers: { logins: ['Approver-Five'], paths: ['docs/specs', 'docs/ui'], builds: true }, proxy: { '/api/': `http://127.0.0.1:${proxied.port}` } });
+    config.hooks = [{ url: `http://127.0.0.1:${hook.port}/`, events: ['spec.approved', 'spec.sentBack', 'pr.landed'] }];
     config.agents = { ...config.agents, transport: 'pull', on: { 'spec.approved': { kind: 'code' } } };
     await open();
   });
@@ -176,59 +223,137 @@ describe('spec approvers', () => {
     // The pull request says whose decision it was
     await noted();
     expect(world.comments.at(-1).user.login).toBe('approver-five');
+    // Whoever listens outside is told it was not a maintainer's decision
+    await until('the hooks', () => told.length === 2);
+    for (const event of ['spec.approved', 'pr.landed']) expect(told.find((t) => t.event === event)).toMatchObject({ actor: 'approver-five', byApprover: true, builds: true });
   });
 
   it.each([
-    ['a code file', { filename: 'apps/a/server.js', status: 'modified' }, 'apps/a/server.js'],
-    ['a file moved in from outside', { filename: 'docs/specs/x.md', previous_filename: 'AGENTS.md', status: 'renamed' }, 'AGENTS.md'],
-    ['a folder that only starts the same', { filename: 'docs/specs-old/x.md', status: 'added' }, 'docs/specs-old/x.md'],
-  ])('a pull request with %s is a maintainer\'s to approve; the approver may still send it back', async (_, file, named) => {
+    ['a code file', { 'apps/a/server.js': 'other()' }, 'apps/'],
+    ['a file at the top', { 'server.js': 'x' }, 'server.js'],
+    ['a file moved in from outside', { 'AGENTS.md': null, 'docs/specs/x.md': 'rules' }, 'AGENTS.md'],
+    ['a folder that only starts the same', { 'docs/specs-old/x.md': 'x' }, 'docs/specs-old/'],
+    ['a file beside the folders', { 'docs/guide.md': 'other' }, 'docs/guide.md'],
+    ['a link inside the folders', { 'docs/ui/0040-meals.html': { text: '../../.env', mode: '120000' } }, 'docs/ui/0040-meals.html'],
+    ['a submodule inside the folders', { 'docs/ui/kit.html': { text: 'x', mode: '160000', type: 'commit' } }, 'docs/ui/kit.html'],
+    ['a program inside the folders', { 'docs/ui/run.html': { text: 'x', mode: '100755' } }, 'docs/ui/run.html'],
+    ['a kind of file that is no document', { 'docs/ui/x.js': 'x' }, 'docs/ui/x.js'],
+    ['agents\' instructions inside the folders', { 'docs/specs/x/claude.md': 'x' }, 'docs/specs/x/claude.md'],
+    ['more files than anyone reads', Object.fromEntries(Array.from({ length: MAX_APPROVER_FILES + 1 }, (_, i) => [`docs/ui/${i}.html`, 'x'])), 'more than'],
+  ])('a pull request with %s is a maintainer\'s to approve; the approver may still send it back', async (_, more, named) => {
     const maint = await signIn('maint');
     const friend = await signIn('friend');
-    world.files.push(file);
+    holds(more);
     const res = await approve(friend);
     expect(res.status).toBe(403);
     expect(res.text).toContain(named);
     expect(world.comments).toEqual([]);
-    clock += 60_000;
-    expect((await ask(friend, 'PUT', REVIEW, { verdict: 'notes', note: 'Not yet.', edits: [] })).status).toBe(200);
+    expect((await sendBack(friend)).status).toBe(200);
     expect(world.merges).toEqual([]);
     expect((await approve(maint)).status).toBe(200);
     await until('the merge', () => world.merges.length === 1);
   });
 
-  it('with `builds` off the approval lands the spec and starts no run; a maintainer\'s still does', async () => {
-    config.approvers.builds = false;
+  it('a list of files that is not whole, or a pull request into another branch, is a maintainer\'s to approve', async () => {
     await signIn('maint');
     const friend = await signIn('friend');
-    expect((await approve(friend)).status).toBe(200);
-    await until('the merge', () => world.merges.length === 1);
-    await until('the skipped trigger', () => query("SELECT * FROM actions WHERE login = 'approver-five'").some((r) => /forbidden/.test(String(r.answer))));
-    expect(query('SELECT * FROM runs')).toEqual([]);
-    await noted();
-  });
-
-  it('a link inside the folders is a maintainer\'s to approve', async () => {
-    await signIn('maint');
-    const friend = await signIn('friend');
-    world.links = ['docs/ui/0040-meals.html'];
+    world.cut = true;
+    expect((await approve(friend)).status).toBe(403);
+    world.cut = false;
+    world.pull.base = { ref: 'release', sha: BASE };
     const res = await approve(friend);
     expect(res.status).toBe(403);
-    expect(res.text).toContain('docs/ui/0040-meals.html');
+    expect(res.text).toContain('goes into release, not main');
     expect(world.comments).toEqual([]);
   });
 
-  it('a file outside the folders that shows up after the approval stops the landing', async () => {
+  it('with `builds` off the approval lands the spec and starts no run; a maintainer\'s of the same head still does', async () => {
+    config.approvers.builds = false;
+    const maint = await signIn('maint');
+    const friend = await signIn('friend');
+    wait();
+    expect((await approve(friend)).status).toBe(200);
+    await until('the skipped trigger', () => query("SELECT * FROM actions WHERE action = 'trigger-skipped' AND login = 'approver-five'").some((r) => /approver/.test(String(r.answer))));
+    expect(query('SELECT * FROM runs')).toEqual([]);
+    await until('the hook', () => told.length === 1);
+    expect(told[0]).toMatchObject({ event: 'spec.approved', byApprover: true, builds: false });
+    expect((await approve(maint)).status).toBe(200);
+    await until('the run', () => query('SELECT * FROM runs').length === 1);
+    expect(JSON.parse(String(query('SELECT request FROM runs')[0].request)).requestedBy).toBe('maintainer-one');
+    await until('the second hook', () => told.length === 2);
+    expect(told[1]).not.toHaveProperty('byApprover');
+  });
+
+  it('a new head after the approval is not landed, and one that goes elsewhere is not either', async () => {
     await signIn('maint');
     const friend = await signIn('friend');
-    world.checks = [{ id: 1, name: 'test', status: 'in_progress', conclusion: null }];
+    wait();
     expect((await approve(friend)).status).toBe(200);
     await until('the wait', () => timers.some((t) => !t.done));
-    world.files.push({ filename: 'server.js', status: 'added' });
-    world.checks = [{ id: 1, name: 'test', status: 'completed', conclusion: 'success' }];
+    holds({ 'server.js': 'x' }, NEXT);
+    world.pull.head = { ref: 'spec/meals', sha: NEXT };
+    pass();
     fire();
-    await until('left open', () => world.comments.some((c) => c.body.includes('server.js')));
+    await until('the cancel', () => world.comments.some((c) => c.body.includes('a push after approval')));
+    expect((await approve(friend)).status).toBe(403);
+
+    holds({}, NEXT);
+    wait();
+    expect((await approve(friend)).status).toBe(200);
+    await until('the next wait', () => timers.some((t) => !t.done));
+    world.pull.base = { ref: 'release', sha: BASE };
+    pass();
+    fire();
+    await until('left open', () => world.comments.some((c) => c.body.includes('goes into release, not main')));
     expect(world.merges).toEqual([]);
+  });
+
+  it('a maintainer\'s send-back stands against an approver at the same head, until the head changes or a maintainer approves', async () => {
+    const maint = await signIn('maint');
+    const friend = await signIn('friend');
+    wait();
+    expect((await sendBack(maint)).status).toBe(200);
+    const res = await approve(friend);
+    expect(res.status).toBe(409);
+    expect(res.text).toContain('maintainer-one sent 0040-meals back');
+    // Written by hand on the forge it does not count either
+    clock += 60_000;
+    world.comments.push(byHand());
+    expect((await ask(friend, 'GET', REVIEW)).json).toMatchObject({ verdict: 'notes', by: 'maintainer-one' });
+    holds({}, NEXT);
+    world.pull.head = { ref: 'spec/meals', sha: NEXT };
+    expect((await ask(friend, 'GET', REVIEW)).json).toMatchObject({ verdict: 'approved', by: 'approver-five' });
+    expect((await sendBack(maint)).status).toBe(200);
+    expect((await approve(friend)).status).toBe(409);
+    expect((await approve(maint)).status).toBe(200);
+  });
+
+  it('a landing a maintainer stopped is not started again by an approver, after a restart either', async () => {
+    const maint = await signIn('maint');
+    const friend = await signIn('friend');
+    wait();
+    expect((await approve(friend)).status).toBe(200);
+    await until('the wait', () => timers.some((t) => !t.done));
+    clock += 60_000;
+    expect((await ask(maint, 'POST', '/api/forge/pulls/40/landing/cancel', {})).status).toBe(200);
+    expect((await approve(friend)).status).toBe(409);
+    await srv.close();
+    await open();
+    const again = await approve(friend);
+    expect(again.status).toBe(409);
+    expect(again.text).toContain('stopped the landing');
+    pass();
+    expect((await approve(maint)).status).toBe(200);
+    await until('the merge', () => world.merges.length === 1);
+  });
+
+  it('an approval written by hand on the forge counts only while the pull request is an approver\'s to approve', async () => {
+    const maint = await signIn('maint');
+    world.comments.push(byHand());
+    expect((await ask(maint, 'GET', REVIEW)).json).toMatchObject({ verdict: 'approved', by: 'approver-five' });
+    holds({ 'apps/a/server.js': 'other()' }, NEXT);
+    world.pull.head = { ref: 'spec/meals', sha: NEXT };
+    expect((await ask(maint, 'GET', REVIEW)).status).toBe(404);
   });
 
   it('waits while no maintainer is signed in, and lands once one is', async () => {
@@ -248,15 +373,45 @@ describe('spec approvers', () => {
     await noted();
   });
 
+  it('a merge the forge refuses the maintainer says whose sign-in it was', async () => {
+    await signIn('maint');
+    const friend = await signIn('friend');
+    world.refuse = true;
+    expect((await approve(friend)).status).toBe(200);
+    await until('left open', () => world.comments.some((c) => c.body.includes('with the sign-in of maintainer-one')));
+    expect(world.merges).toEqual([]);
+  });
+
+  it('the unpushed drafts in the worktrees are the maintainers\' to see', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cornfield-approvers-repo-'));
+    try {
+      fs.cpSync(SAMPLE, root, { recursive: true });
+      const draft = path.join(root, 'trees', 'one', 'docs', 'specs', 'proposals');
+      fs.mkdirSync(draft, { recursive: true });
+      fs.writeFileSync(path.join(draft, '0099-draft.json'), TEXT);
+      await srv.close();
+      Object.assign(config, { root, worktrees: 'trees' });
+      await open();
+      const maint = await signIn('maint');
+      const friend = await signIn('friend');
+      const names = async (who) => (await ask(who, 'GET', '/proposals')).json.map((p) => p.slug);
+      expect(await names(maint)).toContain('0099-draft');
+      expect(await names(friend)).toContain(SLUG);
+      expect(await names(friend)).not.toContain('0099-draft');
+      for (const [who, status] of [[maint, 200], [friend, 404]]) for (const file of ['0099-draft.json', '0099-draft/mockups']) expect((await ask(who, 'GET', `/proposals/${file}`)).status, file).toBe(status);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+
   it('nothing else is an approver\'s: no merge, no run, no token, no proxied path', async () => {
     await signIn('maint');
     const friend = await signIn('friend');
     for (const [method, target, body] of [['POST', '/api/forge/pulls/40/merge', { sha: HEAD }], ['POST', '/api/forge/pulls/40/build', {}], ['POST', '/api/agent-runs', { kind: 'code', refs: { issue: 1 } }], ['POST', '/api/forge/pulls/40/landing/cancel', {}],
-      ['POST', '/api/review-tokens', { label: 'x' }], ['GET', '/api/review-tokens'], ['GET', '/api/agent-tokens'], ['GET', '/api/runner-tokens'], ['GET', '/api/v1/tasks'], ['POST', '/api/v1/tasks', {}], ['DELETE', REVIEW]]) {
+      ['POST', '/api/review-tokens', { label: 'x' }], ['GET', '/api/review-tokens'], ['GET', '/api/agent-tokens'], ['GET', '/api/runner-tokens'], ['GET', '/api/v1/tasks'], ['GET', '/api/agent-runs'], ['GET', '/cornfield/house.json'], ['GET', '/topology.cloud.json'], ['GET', '/api/forge/work'], ['POST', '/api/v1/tasks', {}], ['DELETE', REVIEW]]) {
       const res = await ask(friend, method, target, body);
       expect(res.status, `${method} ${target}`).toBe(403);
       expect(res.text).not.toContain('own api');
     }
+    for (const target of ['/', '/topology.json', '/cornfield/config.json', '/proposals', `/proposals/${SLUG}.json`, `/proposals/${SLUG}/decision?source=pull%2F40`, '/api/forge/pulls', '/api/forge/pulls/40/landing', '/api/forge/issues']) expect((await ask(friend, 'GET', target)).status, target).toBe(200);
     expect(world.merges).toEqual([]);
     expect(world.comments).toEqual([]);
   });
@@ -281,17 +436,26 @@ describe('the rules on their own', () => {
     for (const [login, permission] of [['sam', 'none'], ['sam', ''], ['sam', undefined], ['sammy', 'read']]) expect(isApprover(['Sam'], login, permission)).toBe(false);
     expect(isApprover(undefined, 'sam', 'read')).toBe(false);
   });
-  it('a pull request with no files is no spec', async () => {
-    expect(await outsideFiles({ pullFiles: async () => [] }, ['docs/specs'], 1)).toHaveLength(1);
-    const one = { pullFiles: async () => [{ path: 'docs/specs/a.md', previousPath: null, status: 'added' }] };
-    expect(await outsideFiles({ ...one, folder: async (ref, dir) => (ref === 'abc' && dir === 'docs/specs' ? [{ path: 'docs/specs/a.md', plain: true }] : []) }, ['docs/specs/'], 1, 'abc')).toEqual([]);
-    for (const p of ['docs/specs/AGENTS.md', 'docs/specs/x/claude.md', 'docs/specs/.claude/settings.json', 'docs/specs/.hidden']) expect(await outsideFiles({ pullFiles: async () => [{ path: p, previousPath: null }] }, ['docs/specs'], 1, 'abc')).toEqual([p]);
-    // Gone from the folder, or a link there now: not a plain file, so not theirs
-    expect(await outsideFiles({ ...one, folder: async () => [] }, ['docs/specs'], 1, 'abc')).toEqual(['docs/specs/a.md']);
-    expect(await outsideFiles({ ...one, folder: async () => [{ path: 'docs/specs/a.md', plain: false }] }, ['docs/specs'], 1, 'abc')).toEqual(['docs/specs/a.md']);
+  it('an approver listed with an id is that account only', () => {
+    const listed = [{ login: 'Sam', id: 12 }];
+    expect(isApprover(listed, 'sam', 'read', '12')).toBe(true);
+    for (const [login, id] of [['sam', 13], ['sam', null], ['other', 12]]) expect(isApprover(listed, login, 'read', id)).toBe(false);
+  });
+  it('a pull request that changes nothing, or that cannot be compared, is not theirs; trouble at the forge is no answer', async () => {
+    const pull = { base: { ref: 'main' }, mergedAt: null };
+    const forge = { approverRules: { paths: ['docs/specs/'] }, defaultBranch: async () => 'main', mergeBase: async () => 'a', tree: async () => [] };
+    expect(await approverProblem(forge, 1, 'b', pull)).toBe('changes no files');
+    expect(await approverProblem({ ...forge, mergeBase: async () => null }, 1, 'b', pull)).toMatch(/cannot be compared/);
+    const fails = (code) => ({ ...forge, tree: async () => { throw new ForgeError('no', { code }); } });
+    expect(await approverProblem(fails('too-large'), 1, 'b', pull)).toMatch(/cannot be compared/);
+    await expect(approverProblem(fails('unavailable'), 1, 'b', pull)).rejects.toThrow('no');
+    // Landed: the forge's own list, which nothing changes any more, by the new name and the old
+    const landed = (files) => approverProblem({ ...forge, pullFiles: async () => files }, 1, 'b', { ...pull, mergedAt: '2026-11-03T09:00:00Z' });
+    expect(await landed([{ path: 'docs/specs/a.md', previousPath: null }])).toBe(null);
+    expect(await landed([{ path: 'docs/specs/a.md', previousPath: 'AGENTS.md' }])).toContain('AGENTS.md');
   });
   it('the one write is a review', () => {
     expect(approverMay('PUT', '/proposals/0001-a/review')).toBe(true);
-    for (const [m, p] of [['POST', '/proposals/0001-a/review'], ['PUT', '/proposals/0001-a/review/x'], ['PUT', '/api/x'], ['GET', '/api/runner-tokens/3'], ['OPTIONS', '/']]) expect(approverMay(m, p), `${m} ${p}`).toBe(false);
+    for (const [m, p] of [['POST', '/proposals/0001-a/review'], ['PUT', '/proposals/0001-a/review/x'], ['PUT', '/api/x'], ['GET', '/api/runner-tokens/3'], ['GET', '/a/route/added/later'], ['GET', '/topology-fixture.json'], ['OPTIONS', '/']]) expect(approverMay(m, p), `${m} ${p}`).toBe(false);
   });
 });

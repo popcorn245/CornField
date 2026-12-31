@@ -217,7 +217,7 @@ export async function listProposals(where) {
  * @returns {Promise<{ list: object[], problem: string | null }>}
  */
 async function listWithPulls(where, forgeFor, signedIn) {
-  const [topology, files] = await Promise.all([readTopology(where), listProposalFiles(where)]);
+  const [topology, files] = await Promise.all([readTopology(where), listProposalFiles(signedIn?.files ?? where)]);
   const local = files.map((entry) => describeEntry(entry, topology));
   let forge;
   try {
@@ -322,7 +322,7 @@ async function putPullReview(req, res, where, forgeFor, signedIn, slug, n) {
   try {
     // The checks and the post are submitReview's, shared with the review API (server/submit-review.js)
     const found = await submitReview({
-      forge: forgeFor, where, repo: signedIn.repo, who: { login: signedIn.login, userId: signedIn.userId }, record: signedIn.record, limits: signedIn.limits, hooks: signedIn.hooks, lander: signedIn.lander, approverPaths: signedIn.approverPaths,
+      forge: forgeFor, where, repo: signedIn.repo, who: { login: signedIn.login, userId: signedIn.userId }, record: signedIn.record, limits: signedIn.limits, hooks: signedIn.hooks, lander: signedIn.lander
     }, { pull: n, slug, review, sha256, headSha });
     return send(res, 200, found);
   } catch (err) {
@@ -331,7 +331,7 @@ async function putPullReview(req, res, where, forgeFor, signedIn, slug, n) {
   }
 }
 
-/** @typedef {{ login: string, userId: string, repo: string, record: (entry: import('./reviews.js').AuditEntry) => Promise<void> | void, limits: { auth: object, now?: () => number }, approver?: boolean, approverPaths?: readonly string[], hooks?: import('./hooks.js').Hooks | null, lander?: import('./lander.js').Lander | null }} SignedIn who is signed in, the repo, where their actions are recorded, and what the flood and repeat limits count by */
+/** @typedef {{ login: string, userId: string, repo: string, record: (entry: import('./reviews.js').AuditEntry) => Promise<void> | void, limits: { auth: object, now?: () => number }, approver?: boolean, files?: object, hooks?: import('./hooks.js').Hooks | null, lander?: import('./lander.js').Lander | null }} SignedIn who is signed in, the repo, where their actions are recorded, and what the flood and repeat limits count by */
 
 /**
  * Answers a request under `/proposals`, or returns false when it is not one.
@@ -386,7 +386,7 @@ export function serveProposals(req, res, reqPath, url, where, forgeFor = null, s
           if (!res.headersSent) send(res, 500, { error: 'The review could not be read' });
         });
       } else {
-        findProposalFile(where, slug, url.searchParams.get('source') || null).then((found) => {
+        findProposalFile(signedIn?.files ?? where, slug, url.searchParams.get('source') || null).then((found) => {
           send(res, 404, { error: found ? 'No review yet' : 'No such proposal' });
         }).catch(() => {
           if (!res.headersSent) send(res, 500, { error: 'The proposal could not be looked up' });
@@ -406,7 +406,7 @@ export function serveProposals(req, res, reqPath, url, where, forgeFor = null, s
 
   const mockups = /^\/proposals\/([^/]+)\/mockups(?:\/(\d{1,4}))?$/.exec(reqPath);
   if (mockups) {
-    serveMockups(req, res, mockups, url, where, forgeFor).catch(() => {
+    serveMockups(req, res, mockups, url, signedIn?.files ?? where, forgeFor).catch(() => {
       if (!res.headersSent) send(res, 500, { error: 'The mockups could not be read' });
     });
     return true;
@@ -431,15 +431,15 @@ export function serveProposals(req, res, reqPath, url, where, forgeFor = null, s
   // listing; it never becomes part of a path.
   const m = /^\/proposals\/([^/]+)\.json$/.exec(reqPath);
   const source = url.searchParams.get('source') || null;
-  serveFile(res, where, forgeFor, m ? m[1] : null, source).catch(() => {
+  serveFile(res, where, forgeFor, m ? m[1] : null, source, signedIn?.files).catch(() => {
     if (!res.headersSent) send(res, 500, { error: 'The proposal could not be read' });
   });
   return true;
 }
 
 /** GET /proposals/<slug>.json: the file the listing found, or (with a forge) the proposal of an open spec PR */
-async function serveFile(res, where, forgeFor, slug, source) {
-  const entry = slug ? await findProposalFile(where, slug, source) : null;
+async function serveFile(res, where, forgeFor, slug, source, files = where) {
+  const entry = slug ? await findProposalFile(files, slug, source) : null;
   if (!entry) {
     if (slug && forgeFor) return servePull(res, where, forgeFor, slug, source);
     return send(res, 404, { error: 'No such proposal' });

@@ -70,11 +70,12 @@ const toPull = (p) => ({
 const toCommit = (c) => ({ sha: String(c.sha ?? ''), message: typeof c.commit?.message === 'string' ? c.commit.message : '', date: c.commit?.committer?.date ?? c.commit?.author?.date ?? null });
 
 const FILE_STATUS = { added: 'added', copied: 'added', removed: 'removed', renamed: 'renamed', modified: 'modified', changed: 'modified', unchanged: 'modified' };
+const toEntry = (e) => ({ name: String(e.path), type: String(e.type), mode: String(e.mode), sha: String(e.sha) });
 /** @returns {import('./forge.js').PullFile} */
 const toFile = (f) => ({ path: f.filename, status: FILE_STATUS[f.status] || 'modified', previousPath: f.previous_filename ?? null, additions: f.additions ?? 0, deletions: f.deletions ?? 0 });
 
 /** @returns {import('./forge.js').Comment} */
-const toComment = (c) => ({ id: String(c.id), author: author(c.user), body: c.body ?? '', url: c.html_url, createdAt: c.created_at, updatedAt: c.updated_at });
+const toComment = (c) => ({ id: String(c.id), author: author(c.user), authorId: c.user?.id == null ? null : String(c.user.id), body: c.body ?? '', url: c.html_url, createdAt: c.created_at, updatedAt: c.updated_at });
 
 const RUN_CONCLUSION = { success: 'success', neutral: 'neutral', skipped: 'skipped', cancelled: 'cancelled', stale: 'cancelled', failure: 'failure', timed_out: 'failure', action_required: 'failure', startup_failure: 'failure' };
 /** @returns {import('./forge.js').CheckState} */
@@ -238,7 +239,7 @@ export function createGitHubForge(forge, { token = null, fetch, apiUrl, timeoutM
     },
 
     async pullFiles(n) {
-      return (await client.list(`repos/${repo}/pulls/${n}/files?per_page=${PER_PAGE}`, { what: `the files of ${pullWhat(n)}` })).map(toFile);
+      return (await client.list(`repos/${repo}/pulls/${n}/files?per_page=${PER_PAGE}`, { what: `the files of ${pullWhat(n)}`, whole: true })).map(toFile);
     },
 
     async compare(base, head) {
@@ -251,7 +252,7 @@ export function createGitHubForge(forge, { token = null, fetch, apiUrl, timeoutM
     },
 
     async comments(n, { since } = {}) {
-      return (await client.list(`repos/${repo}/issues/${n}/comments?per_page=${PER_PAGE}${since ? `&since=${enc(since)}` : ''}`, { what: `the comments on #${n} in ${forge.repo}` })).map(toComment);
+      return (await client.list(`repos/${repo}/issues/${n}/comments?per_page=${PER_PAGE}${since ? `&since=${enc(since)}` : ''}`, { what: `the comments on #${n} in ${forge.repo}`, whole: true })).map(toComment);
     },
 
     async comment(n, body) {
@@ -344,12 +345,16 @@ export function createGitHubForge(forge, { token = null, fetch, apiUrl, timeoutM
       return { id: String(made.id), url: made.html_url, draft: made.draft === true };
     },
 
-    async folder(ref, path) {
-      const { status, body } = await client.request('GET', `repos/${repo}/contents/${segments(path)}?ref=${enc(ref)}`, { what: `${path} at ${ref}`, allow: [404] });
-      if (status === 404) return [];
-      if (!Array.isArray(body)) throw new ForgeError(`${path} is not a folder at ${ref}.`, { code: 'invalid', forge: NAME });
-      // A folder's listing says a link is a link; a submodule may come as a `file` with the address of its repo
-      return body.map((e) => ({ path: String(e.path), plain: e.type === 'file' && !e.submodule_git_url }));
+    async mergeBase(base, sha) {
+      const { status, body } = await client.request('GET', `repos/${repo}/compare/${enc(base)}...${enc(sha)}`, { what: `where ${sha.slice(0, 7)} left ${base}`, allow: [404] });
+      const found = body?.merge_base_commit?.sha;
+      return status !== 404 && typeof found === 'string' && found ? found : null;
+    },
+
+    async tree(sha) {
+      const { body } = await client.request('GET', `repos/${repo}/git/trees/${enc(sha)}`, { what: `the files at ${sha.slice(0, 7)}` });
+      if (!Array.isArray(body?.tree) || body.truncated !== false) throw new ForgeError(`GitHub did not list every file at ${sha.slice(0, 7)}.`, { code: 'too-large', forge: NAME });
+      return body.tree.map(toEntry);
     },
 
     async fileBytes(ref, path, { maxBytes = FILE_MAX_BYTES } = {}) {

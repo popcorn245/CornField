@@ -187,7 +187,7 @@ export function createTriggers({ config, auth, runs, hooks, now = Date.now }) {
   function causeOf(event, p) {
     if (event === 'spec.approved') {
       if (typeof p.actor !== 'string' || !Number.isInteger(p.pull) || typeof p.slug !== 'string') return null;
-      return { event, by: p.actor, ref: `pull:${p.pull}`, subject: p.pull, owned: [p.pull], checked: [p.pull], refs: { proposal: p.slug }, key: `trigger:spec.approved:${p.headSha ?? ''}`, brief: '' };
+      return { event, by: p.actor, ref: `pull:${p.pull}`, subject: p.pull, owned: [p.pull], checked: [p.pull], refs: { proposal: p.slug }, key: `trigger:spec.approved:${p.headSha ?? ''}`, brief: '', held: p.byApprover === true && p.builds !== true };
     }
     if (event === 'build.opened') {
       if (typeof p.actor !== 'string' || !Number.isInteger(p.issue)) return null;
@@ -221,6 +221,8 @@ export function createTriggers({ config, auth, runs, hooks, now = Date.now }) {
     }
     // --- what: a run's output (its linked pull request) never fires, in any state
     if (await runOutput(cause.owned)) return ignore(cause, 'run-output');
+    // --- a spec approver's approval starts nothing unless the config says so. Said before the cause is marked as acted on: a maintainer's approval of the same head still starts the run
+    if (cause.held) return skip(cause, 'approver');
     // --- once: a cause is acted on one time, across restarts
     if (!(await first(cause.subject, cause.key))) return;
 

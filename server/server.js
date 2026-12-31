@@ -334,6 +334,8 @@ export function createCornfieldServer(config, opts = {}) {
   // The web components, when built (components/dist; the image builds them, a checkout does not): served at /cornfield/components/, open (server/components.js)
   const components = createComponents({ dir: opts.componentsDir ?? path.join(CORNFIELD_DIR, 'components', 'dist') });
   const where = { root, proposals: config.proposals, worktrees: config.worktrees, worktreeMaxAgeDays: config.worktreeMaxAgeDays, topology: config.topology, dataDir: config.dataDir, publicHost, publicOrigin, embedOrigins: embed.origins };
+  /** What a spec approver sees of the proposals on this machine: the checkout's, not the unpushed drafts in the worktrees */
+  const noDrafts = { ...where, worktrees: null };
   const fixtureCache = new Map();
   // The repo's git history, read when first asked for and kept per HEAD and map (core/history.js); only with `history: true`
   const history = config.history === true ? createHistory(root) : null;
@@ -516,7 +518,7 @@ export function createCornfieldServer(config, opts = {}) {
     for (const [prefix, target] of proxies) if (reqPath.startsWith(prefix)) return gate.session?.approver ? maintainersOnly() : proxyTo(req, res, target);
     const session = gate.session;
     const forgeFor = session ? () => auth.forgeFor(session) : null;
-    const reviewer = session ? { login: session.login, userId: session.userId, repo: config.forge.repo, record: (entry) => auth.record(entry), limits: { auth, now: opts.now }, hooks, lander, decision: decisionFacts, approver: session.approver, approverPaths: config.approvers?.paths ?? [] } : null;
+    const reviewer = session ? { login: session.login, userId: session.userId, repo: config.forge.repo, record: (entry) => auth.record(entry), limits: { auth, now: opts.now }, hooks, lander, decision: session.approver && !config.approvers?.builds ? { ...decisionFacts, run: null } : decisionFacts, approver: session.approver, files: session.approver ? noDrafts : where } : null;
     if (serveProposals(req, res, reqPath, url, where, forgeFor, reviewer)) return;
 
     if (req.method !== 'GET' && req.method !== 'HEAD') {

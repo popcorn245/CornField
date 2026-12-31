@@ -226,6 +226,9 @@ describe('the proposals key', () => {
     const on = await loadConfig(repo("export default { proposals: { approvers: { logins: ['sam'], paths: ['docs/specs', 'docs/ui/'] } } };"), { env: {} });
     expect(on.approvers).toEqual({ logins: ['sam'], paths: ['docs/specs', 'docs/ui/'], builds: false });
     expect((await loadConfig(repo(), { env: {} })).approvers).toBe(null);
+    const withId = (l) => configProblems({ proposals: { approvers: { logins: [l], paths: ['docs/specs'] } } });
+    expect(withId({ login: 'sam', id: 12 })).toEqual([]);
+    for (const l of [{ login: 'sam' }, { id: 12 }, { login: 'sam', id: '12' }, { login: 'sam', id: 12, more: 1 }]) expect(withId(l).join()).toContain('approvers.logins');
     for (const bad of [[], 'sam', null, {}, { logins: ['sam'] }, { logins: [], paths: ['docs'] }, { logins: ['a b'], paths: ['docs'] }, { logins: ['sam'], paths: [] }, { logins: ['sam'], paths: ['.'] }, { logins: ['sam'], paths: ['./'] }, { logins: ['sam'], paths: ['../x'] }, { logins: ['sam'], paths: ['/'] }, { logins: ['sam'], paths: ['docs/./x'] }, { logins: ['sam'], paths: ['docs'], admin: true }, { logins: ['sam'], paths: ['docs'], builds: 'yes' }]) {
       expect(configProblems({ proposals: { approvers: bad } }).join(), JSON.stringify(bad)).toContain('proposals.approvers');
     }

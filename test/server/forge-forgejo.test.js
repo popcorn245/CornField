@@ -311,16 +311,41 @@ describe('the Forgejo adapter', () => {
     expect(await forge.file('main', 'docs')).toBeNull();
   });
 
-  it('folder(): plain files apart from links, submodules and folders; [] when it is not there', async () => {
-    const at = (type, name, more = {}) => ({ type, path: `docs/${name}`, name, ...more });
+  it('a list that must be whole is an error when it does not end, not its first part', async () => {
+    const on = forgeOn;
+    const endless = (p) => ({ [`GET /repos/owner/name/${p}?limit=50`]: { headers: { link: `<{origin}/repos/owner/name/${p}?limit=50>; rel="next"` }, body: [] } });
+    const forge = await on({ ...endless('pulls/7/files'), ...endless('issues/7/comments') });
+    await forgeError(() => forge.pullFiles(7), 'too-large');
+    await forgeError(() => forge.comments(7), 'too-large');
+  });
+
+  it('tree(): every page, and an error when a page is missing', async () => {
+    const [x, y, z] = ['a', 'b', 'c'].map((c) => c.repeat(40));
+    const at = (sha, page) => `GET /repos/owner/name/git/trees/${sha}?page=${page}&per_page=1000`;
+    const entry = (path) => ({ path, type: 'blob', mode: '100644', sha: z, size: 3 });
+    const forge = await forgeOn({ [at(x, 1)]: { body: { truncated: true, tree: [entry('a.md')] } }, [at(x, 2)]: { body: { truncated: false, tree: [entry('b.md')] } }, [at(y, 1)]: { body: { truncated: true, tree: [] } } });
+    expect((await forge.tree(x)).map((e) => e.name)).toEqual(['a.md', 'b.md']);
+    expect((await forge.tree(x))[0]).toEqual({ name: 'a.md', type: 'blob', mode: '100644', sha: z });
+    await forgeError(() => forge.tree(y), 'too-large');
+    await forgeError(() => forge.tree('main'), 'invalid');
+  });
+
+  it('mergeBase(): the one commit the change left the branch at, through a merge of the branch too, or null', async () => {
+    const id = (c) => c.repeat(40);
+    const [head, mid, left, main, lone] = ['a', 'b', 'c', 'd', 'e'].map(id);
+    const commit = (sha, ...parents) => ({ sha, parents: parents.map((p) => ({ sha: p })) });
+    const cmp = (from, to, commits, total = commits.length) => ({ [`GET /repos/owner/name/compare/${from}...${to}`]: { body: { total_commits: total, commits } } });
     const forge = await forgeOn({
-      'GET /repos/owner/name/contents/docs?ref=main': { body: [at('file', 'a.md', { submodule_git_url: null }), at('symlink', 'link.md'), at('submodule', 'sub'), at('file', 'sub2', { submodule_git_url: 'https://example.test/x.git' }), at('dir', 'more')] },
-      'GET /repos/owner/name/contents/a.md?ref=main': { body: { type: 'file', path: 'a.md' } },
+      ...cmp('main', mid, [commit(mid, left)]),
+      ...cmp('main', head, [commit(head, mid, main), commit(mid, left)]), ...cmp(main, left, []), ...cmp(left, main, [commit(main, left)]),
+      ...cmp('main', left, []),
+      ...cmp('main', lone, [commit(lone, left)], 2),
     });
-    expect(await forge.folder('main', 'docs')).toEqual([['a.md', true], ['link.md', false], ['sub', false], ['sub2', false], ['more', false]].map(([n, plain]) => ({ path: `docs/${n}`, plain })));
-    expect(await forge.folder('main', 'none')).toEqual([]);
-    await forgeError(() => forge.folder('main', 'a.md'), 'invalid');
-    await forgeError(() => forge.folder('main', '../out'), 'invalid');
+    expect(await forge.mergeBase('main', mid)).toBe(left);
+    expect(await forge.mergeBase('main', head)).toBe(main);
+    expect(await forge.mergeBase('main', left)).toBe(left);
+    expect(await forge.mergeBase('main', lone)).toBe(null); // not every commit was listed
+    expect(await forge.mergeBase('main', id('f'))).toBe(null);
   });
 
   it('refuses a file over the limit, by Content-Length or counted as it streams', async () => {

@@ -235,10 +235,10 @@ export function createClient({ forge, apiUrl, token = null, authScheme = 'Bearer
   /**
    * Every item of a listing, following `next` links on the API's own origin, up to `limit` items.
    * @param {string} path the first page, with its query (and the page size as the forge names it)
-   * @param {{ what?: string, limit?: number, items?: (body: any) => any[] }} [opts] `items` picks the list out of a
+   * @param {{ what?: string, limit?: number, items?: (body: any) => any[], whole?: boolean }} [opts] `whole`: a list longer than `MAX_PAGES` pages is an error, not its first part. `items` picks the list out of a
    *   page that wraps it (GitHub's check runs)
    */
-  async function list(path, { what = 'that', limit = Infinity, items = (b) => b } = {}) {
+  async function list(path, { what = 'that', limit = Infinity, items = (b) => b, whole = false } = {}) {
     const out = [];
     let next = path;
     for (let page = 0; next && page < MAX_PAGES && out.length < limit; page++) {
@@ -255,6 +255,7 @@ export function createClient({ forge, apiUrl, token = null, authScheme = 'Bearer
         if (at !== base.origin) throw new ForgeError(`${forge} says the next page of ${what} is at ${at}, not ${base.origin}, where cornfield sends the sign-in; set forge.url to the address ${forge} calls itself.`, { code: 'unavailable', forge });
       }
     }
+    if (whole && next && out.length < limit) throw new ForgeError(`${forge} lists more of ${what} than cornfield reads (${MAX_PAGES} pages).`, { code: 'too-large', forge });
     return out.length > limit ? out.slice(0, limit) : out;
   }
 
