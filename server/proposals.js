@@ -226,7 +226,7 @@ async function listWithPulls(where, forgeFor, signedIn) {
     return { list: local, problem: forgeWords(err) };
   }
   const { entries, problem } = await listPullProposals(forge, where, { hooks: signedIn?.hooks });
-  if (signedIn && entries.length) await migrateStage1Reviews({ forge, dataDir: where.dataDir, entries, login: signedIn.login, record: signedIn.record });
+  if (signedIn && !signedIn.approver && entries.length) await migrateStage1Reviews({ forge, dataDir: where.dataDir, entries, login: signedIn.login, record: signedIn.record });
   // Each ready PR's review state rides along (spec 0010 D4), kept by head; a draft PR is not read
   const [pulls, states] = await Promise.all([Promise.all(entries.map((entry) => describePull(entry, forge, where, topology))), reviewStates(forge, where, entries)]);
   pulls.forEach((p, i) => { p.review = states[i].review; if (p.pull) p.pull = { ...p.pull, pushedAt: states[i].pushedAt }; });
@@ -322,7 +322,7 @@ async function putPullReview(req, res, where, forgeFor, signedIn, slug, n) {
   try {
     // The checks and the post are submitReview's, shared with the review API (server/submit-review.js)
     const found = await submitReview({
-      forge: forgeFor, where, repo: signedIn.repo, who: { login: signedIn.login, userId: signedIn.userId }, record: signedIn.record, limits: signedIn.limits, hooks: signedIn.hooks, lander: signedIn.lander,
+      forge: forgeFor, where, repo: signedIn.repo, who: { login: signedIn.login, userId: signedIn.userId }, record: signedIn.record, limits: signedIn.limits, hooks: signedIn.hooks, lander: signedIn.lander, approverPaths: signedIn.approverPaths,
     }, { pull: n, slug, review, sha256, headSha });
     return send(res, 200, found);
   } catch (err) {
@@ -331,7 +331,7 @@ async function putPullReview(req, res, where, forgeFor, signedIn, slug, n) {
   }
 }
 
-/** @typedef {{ login: string, userId: string, repo: string, record: (entry: import('./reviews.js').AuditEntry) => Promise<void> | void, limits: { auth: object, now?: () => number }, hooks?: import('./hooks.js').Hooks | null, lander?: import('./lander.js').Lander | null }} SignedIn who is signed in, the repo, where their actions are recorded, and what the flood and repeat limits count by */
+/** @typedef {{ login: string, userId: string, repo: string, record: (entry: import('./reviews.js').AuditEntry) => Promise<void> | void, limits: { auth: object, now?: () => number }, approver?: boolean, approverPaths?: readonly string[], hooks?: import('./hooks.js').Hooks | null, lander?: import('./lander.js').Lander | null }} SignedIn who is signed in, the repo, where their actions are recorded, and what the flood and repeat limits count by */
 
 /**
  * Answers a request under `/proposals`, or returns false when it is not one.

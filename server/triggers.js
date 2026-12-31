@@ -53,7 +53,7 @@ import { ForgeError, isMaintainer } from './forge.js';
 import { triggersOf } from '../core/config.js';
 import { EDIT_GRACE_MS, MAX_BRIEF_CHARS, RUN_TAG, TRIGGER_EVENTS, findRunId } from '../core/agent-contract.js';
 import { Refused } from './throttle.js';
-import { findMaintainerForge } from './spec-poll.js';
+import { findMaintainerForge } from './maintainer-forge.js';
 
 const iso = (ms) => new Date(ms).toISOString();
 const lower = (s) => String(s).toLowerCase();

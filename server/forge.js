@@ -292,6 +292,8 @@ export function wrap(a, forge) {
   return Object.freeze({
     forge: /** @type {'github' | 'forgejo'} */ (forge.type),
     repo: forge.repo,
+    /** The spec approvers' logins (server/approvers.js `forgeOf`): whose reviews count besides the maintainers' */
+    approvers: Object.freeze([...(forge.approvers ?? [])]),
     me: async () => a.me(),
     permission: async (repo, login) => {
       if (!REPO.test(String(repo))) throw invalid('A repo is "owner/name".');

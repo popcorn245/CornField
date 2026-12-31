@@ -47,7 +47,8 @@
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { isMaintainer, ForgeError } from './forge.js';
+import { ForgeError } from './forge.js';
+import { reviewCounts } from './approvers.js';
 import { PROPOSAL_FILE, isUnder } from './files.js';
 import { MAX_MOCKUPS, mockupPathProblem } from '../core/proposal.js';
 import { defuse } from './defuse.js';
@@ -199,9 +200,9 @@ export async function latestReview(forge, n, slug, comments, admins = new Map())
     if (!found) continue;
     const login = c.author.login;
     // the answer is kept as a promise, so PRs read side by side ask about one person once
-    if (!admins.has(login)) admins.set(login, Promise.resolve(forge.permission(forge.repo, login)).then(isMaintainer));
+    if (!admins.has(login)) admins.set(login, Promise.resolve(forge.permission(forge.repo, login)).then((permission) => reviewCounts(forge.approvers, login, permission)));
     if (!(await admins.get(login))) continue;
-    // A maintainer's review someone may have rewritten: it does not stand, and an older one does not take its place
+    // A counted review someone may have rewritten: it does not stand, and an older one does not take its place
     if (wasEdited(c)) return null;
     return { version: 1, slug, ...found.review, at: c.createdAt, by: login, comment: { id: c.id, url: c.url } };
   }

@@ -46,6 +46,8 @@
  */
 
 import { ForgeError, isGreen, isMaintainer } from './forge.js';
+import { isApprover, outsideFiles, outsideWords } from './approvers.js';
+import { findMaintainerForge } from './maintainer-forge.js';
 import { landPull, mergeMethodOf } from './forge-actions.js';
 import { latestReview, postNote, proposalHash } from './reviews.js';
 import { pullProposals, readPullProposal } from './proposal-pulls.js';
@@ -233,13 +235,23 @@ export function createLander({ config, where, auth, hooks = null, now = Date.now
       // The approver, now: their sign-in is theirs, and a maintainer is what lands
       const me = await forge.me();
       if (String(me.id) !== job.userId) return end(job, 'left-open', 'sign in to land');
-      if (!isMaintainer(await forge.permission(repo, me.login))) return leftOpen(job, `${oneLine(me.login, NAME_MAX)} is not a maintainer of the repo now`, forge);
+      const permission = await forge.permission(repo, me.login);
+      // Who merges: the approver themself, or for a spec approver (server/approvers.js) a maintainer who is signed in
+      let by = { forge, login: me.login };
+      if (!isMaintainer(permission)) {
+        if (!isApprover(forge.approvers, me.login, permission)) return leftOpen(job, `${oneLine(me.login, NAME_MAX)} is not a maintainer of the repo now`, forge);
+        const outside = await outsideFiles(forge, config.approvers?.paths ?? [], job.pull);
+        if (outside.length) return leftOpen(job, `it also changes ${oneLine(outsideWords(outside), 200)}, so a maintainer lands it`, forge);
+        const found = await findMaintainerForge({ auth, repo, now });
+        if (!found) return log(`#${job.pull} waits`, 'no maintainer is signed in to land what a spec approver approved');
+        by = found;
+      }
       // Every proposal of the PR approved as it is now, not only the one that started this: else it waits, saying nothing
       if (!(await allApproved(forge, pull))) return;
       const method = mergeMethodOf(config);
       if (job.over || closed) return;
       try {
-        if (exact() && (await forge.catchUp(job.pull, job.sha))) return;
+        if (exact() && (await by.forge.catchUp(job.pull, job.sha))) return;
       } catch (err) {
         return await merging(job, forge, err);
       }
@@ -247,12 +259,12 @@ export function createLander({ config, where, auth, hooks = null, now = Date.now
       if (job.over || closed) return;
       let landed;
       try {
-        landed = await landPull({ forge, config, where, hooks, auth }, job.pull, job.sha, me.login);
+        landed = await landPull({ forge: by.forge, config, where, hooks, auth }, job.pull, job.sha, me.login);
       } catch (err) {
         // The base moved between the look and the merge: rebased again, not left open
         if (exact() && err instanceof ForgeError && err.code === 'conflict') {
           try {
-            if (await forge.catchUp(job.pull, job.sha)) return;
+            if (await by.forge.catchUp(job.pull, job.sha)) return;
           } catch (again) {
             return await merging(job, forge, again);
           }
@@ -264,7 +276,7 @@ export function createLander({ config, where, auth, hooks = null, now = Date.now
       jobs.delete(job.pull);
       await setState(job, 'landed');
       try {
-        await auth.record({ login: me.login, action: 'merge', target: targetOf(job.pull), request: { action: 'merge', number: job.pull, sha: job.sha, method, via: 'approval', slug: job.slug }, status: 200, answer: { ok: true, merged: true, number: job.pull, sha: landed.sha, head: job.sha, method } });
+        await auth.record({ login: me.login, action: 'merge', target: targetOf(job.pull), request: { action: 'merge', number: job.pull, sha: job.sha, method, via: 'approval', slug: job.slug, ...(by.login !== me.login ? { landedAs: by.login } : {}) }, status: 200, answer: { ok: true, merged: true, number: job.pull, sha: landed.sha, head: job.sha, method } });
       } catch (err) {
         log(`the audit row of the landing of #${job.pull} could not be written`, err);
       }

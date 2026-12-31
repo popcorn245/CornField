@@ -220,8 +220,9 @@ export async function review(flags, slug, forgeOptions = {}) {
   const { createForge, ForgeError } = await import('../server/forge.js');
   const { listPullProposals, forgeWords, pullNumber } = await import('../server/proposal-pulls.js');
   const { latestReview } = await import('../server/reviews.js');
+  const { forgeOf } = await import('../server/approvers.js');
   try {
-    const forge = createForge(config.forge, { token, ...forgeOptions });
+    const forge = createForge(forgeOf(config), { token, ...forgeOptions });
     let n = null;
     if (flags.pr !== undefined || flags.source !== undefined) {
       n = /^[1-9]\d{0,8}$/.test(String(flags.pr)) ? Number(flags.pr) : pullNumber(flags.source);
@@ -272,10 +273,11 @@ async function notes(flags) {
   }
   const { createForge, ForgeError } = await import('../server/forge.js');
   const { releaseNotes } = await import('../server/release-notes.js');
+  const { forgeOf } = await import('../server/approvers.js');
   // Reads only. The token is the person's own; without one only a public repo answers, with the forge's lower limit
   const token = process.env.CORNFIELD_FORGE_TOKEN || null;
   try {
-    const forge = createForge(config.forge, { token });
+    const forge = createForge(forgeOf(config), { token });
     const found = await releaseNotes(forge, { topology, since: flags.since || null, breakingLabel: flags['breaking-label'] || config.releaseNotes.breakingLabel });
     console.error(`${plural(found.count, 'pull request')} merged${found.since ? ` since ${found.since.name}` : ' (no version tag yet)'}.`);
     if (found.truncated) console.error('  There are more than the newest 100; only those are in the notes.');

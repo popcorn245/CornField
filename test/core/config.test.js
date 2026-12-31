@@ -222,10 +222,19 @@ describe('the proposals key', () => {
     expect(off).toMatchObject({ proposals: 'specs/p', approveLands: false });
   });
 
+  it('may name spec approvers, { logins, paths }: both are needed, and the folders stay inside the repo', async () => {
+    const on = await loadConfig(repo("export default { proposals: { approvers: { logins: ['sam'], paths: ['docs/specs', 'docs/ui/'] } } };"), { env: {} });
+    expect(on.approvers).toEqual({ logins: ['sam'], paths: ['docs/specs', 'docs/ui/'] });
+    expect((await loadConfig(repo(), { env: {} })).approvers).toBe(null);
+    for (const bad of [[], 'sam', null, {}, { logins: ['sam'] }, { logins: [], paths: ['docs'] }, { logins: ['a b'], paths: ['docs'] }, { logins: ['sam'], paths: [] }, { logins: ['sam'], paths: ['.'] }, { logins: ['sam'], paths: ['./'] }, { logins: ['sam'], paths: ['../x'] }, { logins: ['sam'], paths: ['/'] }, { logins: ['sam'], paths: ['docs/./x'] }, { logins: ['sam'], paths: ['docs'], admin: true }]) {
+      expect(configProblems({ proposals: { approvers: bad } }).join(), JSON.stringify(bad)).toContain('proposals.approvers');
+    }
+  });
+
   it('is checked strictly: an unknown key, a flag that is not true or false, a folder that leaves the repo', () => {
     expect(configProblems({ proposals: { approveLands: 'yes' } })).toEqual(['proposals.approveLands is true or false: whether approving a spec also lands its pull request once every check is green.']);
     for (const bad of [1, 'true', null, []]) expect(configProblems({ proposals: { approveLands: bad } }).join(), JSON.stringify(bad)).toContain('proposals.approveLands is true or false');
-    expect(configProblems({ proposals: { approveland: true } })).toEqual(['proposals.approveland: the keys are dir, approveLands.']);
+    expect(configProblems({ proposals: { approveland: true } })).toEqual(['proposals.approveland: the keys are dir, approveLands, approvers.']);
     for (const dir of ['../out', '/abs', '']) expect(configProblems({ proposals: { dir } }).join(), dir).toContain('proposals.dir is the proposals folder');
     expect(configProblems({ proposals: '../out' }).join()).toContain('"proposals" is the proposals folder inside the repo');
     expect(configProblems({ proposals: ['docs'] }).join()).toContain('"proposals" is the proposals folder');

@@ -39,6 +39,8 @@
  */
 
 import { createCipheriv, createDecipheriv, createHash, createHmac, hkdfSync, randomBytes, timingSafeEqual } from 'node:crypto';
+import { forgeOf, isApprover } from './approvers.js';
+import { findMaintainerForge } from './maintainer-forge.js';
 import { createForge as defaultCreateForge, isMaintainer, ForgeError } from './forge.js';
 import { githubApiUrl } from './forge-github.js';
 import { sameOrigin } from './proposals.js';
@@ -404,7 +406,8 @@ function wantsPage(req, reqPath) {
 
 /**
  * @typedef {{ id: string, forge: string, user_id: string, login: string, token: string, permission: string, created_at: string, checked_at: string, expires_at: string, refresh_token: string, token_expires_at: string | null, expiring_sent_at: string | null }} SessionRow
- * @typedef {{ login: string, userId: string, permission: string, admin: boolean, row: SessionRow }} Session
+ * `approver`: a spec approver who does not maintain the repo (config `proposals.approvers`, server/approvers.js)
+ * @typedef {{ login: string, userId: string, permission: string, admin: boolean, approver: boolean, row: SessionRow }} Session
  */
 
 /**
@@ -473,7 +476,10 @@ export function createAuth(config, { env = process.env, now = Date.now, fetch: d
   // A failed open is not kept: the next request tries again (a data folder mounted late, a lock released)
   const store = () => (opening ??= import('./db.js').then((m) => (db = m.openStore(config.dataDir))).catch((err) => { opening = null; throw err; }));
   const iso = (ms) => new Date(ms).toISOString();
-  const forgeWith = (token) => createForge(forgeConfig, { token, ...forgeOptions });
+  const approvers = config.approvers?.logins ?? [];
+  /** Who comes in, and so whose forge token is kept: the maintainers, and the spec approvers the config lists */
+  const comesIn = (login, permission) => isMaintainer(permission) || isApprover(approvers, login, permission);
+  const forgeWith = (token) => createForge({ ...forgeConfig, approvers: forgeOf(config)?.approvers ?? [] }, { token, ...forgeOptions });
   /** Session ids whose forge token is being renewed right now: one renewal per session, however many calls wait on it */
   const renewals = new Map();
   /**
@@ -554,7 +560,7 @@ export function createAuth(config, { env = process.env, now = Date.now, fetch: d
   }
 
   /** @returns {Session} */
-  const sessionOf = (row) => ({ login: row.login, userId: row.user_id, permission: row.permission, admin: isMaintainer(row.permission), row });
+  const sessionOf = (row) => ({ login: row.login, userId: row.user_id, permission: row.permission, admin: isMaintainer(row.permission), approver: !isMaintainer(row.permission) && isApprover(approvers, row.login, row.permission), row });
 
   /**
    * The session of a request with its permission asked again when it is due. A session that keeps no token (someone
@@ -579,7 +585,7 @@ export function createAuth(config, { env = process.env, now = Date.now, fetch: d
         return { session: null };
       }
       const permission = await forge.permission(forgeConfig.repo, user.login);
-      const keep = isMaintainer(permission);
+      const keep = comesIn(user.login, permission);
       // The token is not written back when it is kept: a renewal during these calls has stored a newer one
       const file = await store();
       const kept = /** @type {SessionRow | undefined} */ (file.prepare('SELECT * FROM sessions WHERE id = ?').get(row.id));
@@ -755,6 +761,12 @@ export function createAuth(config, { env = process.env, now = Date.now, fetch: d
         const member = forge[prop];
         if (typeof member !== 'function' || prop === 'rateLimit') return member;
         return async (...args) => {
+          // Only a maintainer's token may ask the forge what somebody else may do: an approver's question is asked with the sign-in of one
+          if (prop === 'permission' && !isMaintainer(row.permission) && args[0] === forgeConfig.repo && typeof args[1] === 'string' && args[1].toLowerCase() !== ownLogin.toLowerCase()) {
+            const found = await findMaintainerForge({ auth: api, repo: forgeConfig.repo, now });
+            if (!found) throw new ForgeError('A maintainer has to be signed in to cornfield for this: only their sign-in can ask who may do what.', { code: 'unavailable', forge: forgeName });
+            return found.forge.permission(args[0], args[1]);
+          }
           if (due()) {
             try {
               await renewNow();
@@ -825,17 +837,17 @@ export function createAuth(config, { env = process.env, now = Date.now, fetch: d
     const token = given.accessToken;
     const file = await store();
     for (const old of file.prepare('SELECT * FROM sessions WHERE expires_at <= ?').all(iso(at))) await endRow(/** @type {SessionRow} */ (old));
-    // Only a maintainer's token is kept; anyone else's is revoked at once (they are asked again at their next sign-in)
-    const keep = isMaintainer(permission);
+    // Only the token of someone who comes in is kept (a maintainer, a spec approver); anyone else's is revoked at once (they are asked again at their next sign-in)
+    const keep = comesIn(user.login, permission);
     const id = macOf(keys.mac, value);
     file.prepare('INSERT INTO sessions (id, forge, user_id, login, token, permission, created_at, checked_at, expires_at, refresh_token, token_expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
       .run(id, forgeConfig.type, String(user.id), user.login, keep ? sealFor(id, 'token', token) : NO_TOKEN, permission, iso(at), iso(at), iso(at + sessionMs),
         keep && given.refreshToken !== '' ? sealFor(id, 'refresh_token', given.refreshToken) : '', keep ? given.expiresAt : null);
     if (!keep) {
       await revoke(token);
-      // Signed in, and not a maintainer: whatever API tokens they made while they were one stop working now
-      await demoted(String(user.id), user.login, permission);
     }
+    // Signed in, and not a maintainer: whatever API tokens they made while they were one stop working now
+    if (!isMaintainer(permission)) await demoted(String(user.id), user.login, permission);
     redirect(res, landAt(checked.returnTo), [cookie(SESSION_COOKIE, value, { maxAge: sessionMs / 1000, secure }), clearState]);
   }
 
@@ -850,7 +862,7 @@ export function createAuth(config, { env = process.env, now = Date.now, fetch: d
     if (reqPath === '/auth/sign-in') {
       const { session } = await currentSession(req);
       const back = safeReturn(url.searchParams.get('return'));
-      if (session?.admin) return redirect(res, landAt(back));
+      if (session?.admin || session?.approver) return redirect(res, landAt(back));
       return send(res, 200, req.method === 'HEAD' ? '' : signInPage(chrome, forgeName, back));
     }
     if (reqPath === '/auth/start') return start(res, url);
@@ -858,7 +870,7 @@ export function createAuth(config, { env = process.env, now = Date.now, fetch: d
     if (reqPath === '/auth/me') {
       const { session } = await currentSession(req);
       if (!session) return send(res, 401, { ok: false, error: 'Not signed in.' });
-      return send(res, 200, { ok: true, login: session.login, permission: session.permission, admin: session.admin });
+      return send(res, 200, { ok: true, login: session.login, permission: session.permission, admin: session.admin, ...(session.approver ? { approver: true } : {}) });
     }
     // /auth/sign-out
     req.resume();
@@ -868,12 +880,12 @@ export function createAuth(config, { env = process.env, now = Date.now, fetch: d
     return redirect(res, '/auth/sign-in', [clearSession]);
   }
 
-  return {
+  const api = {
     enabled: true,
     settings,
     /**
      * Runs before every route. `done`: the gate answered (a sign-in route, the sign-in page, a 401, 403 or 503);
-     * otherwise `session` is the maintainer's, and the route answers.
+     * otherwise `session` is a maintainer's or a spec approver's (`approver`: the server keeps them to `approverMay`), and the route answers.
      * @param {import('node:http').IncomingMessage} req
      * @param {import('node:http').ServerResponse} res
      * @param {string} reqPath the decoded path
@@ -896,7 +908,7 @@ export function createAuth(config, { env = process.env, now = Date.now, fetch: d
         answer(req, res, reqPath, 503, uncheckedPage(chrome, unchecked), unchecked);
         return { done: true };
       }
-      if (!session.admin) {
+      if (!session.admin && !session.approver) {
         req.resume();
         answer(req, res, reqPath, 403, askMaintainerPage(chrome, session.login, forgeConfig.repo), 'Only maintainers can open this; ask one.');
         return { done: true };
@@ -974,4 +986,5 @@ export function createAuth(config, { env = process.env, now = Date.now, fetch: d
       opening = null;
     },
   };
+  return api;
 }
