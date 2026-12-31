@@ -7,7 +7,7 @@
  * plain words, the checks it can and cannot re-run, a folder at a path. Every request goes to a fake forge on
  * loopback; no token is real and nothing leaves the machine.
  */
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterAll, afterEach } from 'vitest';
 // @ts-expect-error plain JS module, no declarations
 import { createForge, isMaintainer, isGreen, notGreenWords, canRerun, wrap, FORGE_METHODS } from '../../server/forge.js';
 // @ts-expect-error plain JS module, no declarations
@@ -354,6 +354,33 @@ describe('what the adapters share', () => {
     expect(pulled).toBeLessThan(10); // cut off a little past 25 bytes, not read to the end of a stream that has none
     const fits = createClient({ forge: 'GitHub', apiUrl: 'https://api.github.com', fetch: async () => new Response(new Uint8Array(25)) });
     expect((await fits.request('GET', 'x', { bytes: true, maxBytes: 25 })).body.length).toBe(25);
+  });
+
+  const opened = [];
+  afterAll(async () => { for (const f of opened) await f.close(); });
+  it('a list that must be whole is an error when it does not end, not its first part', async () => {
+    const on = async (routes) => { const fake = await fakeForge(routes); opened.push(fake); return createForge({ type: 'github', url: 'https://github.com', repo: 'owner/name' }, { token: TOKEN, apiUrl: fake.url }); };
+    const endless = (p) => ({ [`GET /repos/owner/name/${p}?per_page=100`]: { headers: { link: `<{origin}/repos/owner/name/${p}?per_page=100>; rel="next"` }, body: [] } });
+    const forge = await on({ ...endless('pulls/7/files'), ...endless('issues/7/comments') });
+    await forgeError(() => forge.pullFiles(7, { whole: true }), 'too-large');
+    await forgeError(() => forge.comments(7, { whole: true }), 'too-large');
+    expect(await forge.pullFiles(7)).toEqual([]);
+    expect(await forge.comments(7)).toEqual([]);
+  });
+
+  it('ahead() and tree(): from the commits, and an error when the list is cut off', async () => {
+    const on = async (routes) => { const fake = await fakeForge(routes); opened.push(fake); return createForge({ type: 'github', url: 'https://github.com', repo: 'owner/name' }, { token: TOKEN, apiUrl: fake.url }); };
+    const [x, y, z] = ['a', 'b', 'c'].map((c) => c.repeat(40));
+    const forge = await on({
+      [`GET /repos/owner/name/compare/main...${x}`]: { body: { base_commit: { sha: z }, total_commits: 1, commits: [{ sha: x, parents: [{ sha: y }] }] } },
+      [`GET /repos/owner/name/git/trees/${x}`]: { body: { truncated: false, tree: [{ path: 'a.md', type: 'blob', mode: '100644', sha: z, size: 3 }] } },
+      [`GET /repos/owner/name/git/trees/${y}`]: { body: { truncated: true, tree: [] } },
+    });
+    expect(await forge.ahead('main', x)).toEqual({ tip: z, total: 1, commits: [{ sha: x, parents: [y] }] });
+    expect(await forge.ahead('main', z)).toBe(null);
+    expect(await forge.tree(x)).toEqual([{ name: 'a.md', type: 'blob', mode: '100644', sha: z }]);
+    await forgeError(() => forge.tree(y), 'too-large');
+    await forgeError(() => forge.tree('main'), 'invalid');
   });
 
   it('fileBytes takes the limit from its options, 5 MB when none, and passes it down', async () => {

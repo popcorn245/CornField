@@ -15,7 +15,8 @@
  *   pull(n)                           one pull request (its head, its state)
  *   issue(n)                          one issue (not a pull request: that is `not-found`)
  *   searchIssues(words)               the issues whose text holds the words (one page; the forge's search, which can lag a moment)
- *   pullFiles(n)                      the files a pull request changes
+ *   pullFiles(n, { whole })           the files a pull request changes. `whole`, here and for `comments`: a list longer than cornfield reads is an error,
+ *                                     not its first part; for a caller whose decision rests on it
  *   pullCommits(n)                    the commits of a pull request, oldest first: their shas and full messages (a run's trailer may be in one)
  *   comments(n, { since })            the comments on an issue or pull request, oldest first; `since` (an ISO time) only those
  *                                     created or edited after it, which is how a thread is followed without reading it all again
@@ -25,10 +26,13 @@
  *   checks(ref)                       the checks on a commit (a branch, a tag or a sha)
  *   rerun(check)                      re-runs one that can be (`check.rerunnable`)
  *   merge(n, { onlyIfGreen: true })   lands an open, ready pull request whose checks are all green, at the head they ran on
- *                                     (`sha`: the head the caller looked at; a pull request that has moved on since is refused)
+ *                                     (`sha`: the head the caller looked at; a pull request that has moved on since is refused; `base`: the branch it must still go into)
  *   runs({ limit })                   the latest workflow (Actions) runs, newest first: what the deploys on the map are read from
  *   branches()                        the branches
  *   file(ref, path)                   a file's text at a ref, or null when it is not there
+ *   ahead(base, sha)                  the commits of `sha` that the branch `base` lacks, with their parents, how many the forge says there are, and the
+ *                                     branch's own commit (`tip`); null when there is no such branch or commit
+ *   tree(sha)                         every entry of one folder of the repo, by a commit's or a folder's sha: { name, type, mode, sha }; an error when the list is not whole
  *   fileBytes(ref, path, { maxBytes })  the same file's bytes (a picture), or null; a longer file (default 5 MB) is a 'too-large' error
  *   defaultBranch()                   the name of the repo's default branch (where releases are cut from)
  *   tags()                            the tags, as the forge lists them
@@ -61,7 +65,7 @@
  * @typedef {{ number: number, title: string, state: 'open' | 'closed', author: Author | null, labels: string[], body: string, comments: number, url: string, createdAt: string, updatedAt: string, closedAt: string | null }} Issue
  * @typedef {{ number: number, title: string, body: string, state: 'open' | 'closed' | 'merged', draft: boolean, author: Author | null, labels: string[], head: { ref: string, sha: string }, base: { ref: string }, url: string, createdAt: string, updatedAt: string, mergedAt: string | null, mergeSha: string | null, closedAt: string | null }} Pull
  * @typedef {{ path: string, status: 'added' | 'modified' | 'removed' | 'renamed', previousPath: string | null, additions: number, deletions: number }} PullFile
- * @typedef {{ id: string, author: Author | null, body: string, url: string, createdAt: string, updatedAt: string }} Comment
+ * @typedef {{ id: string, author: Author | null, authorId?: string | null, body: string, url: string, createdAt: string, updatedAt: string }} Comment
  * @typedef {{ sha: string, message: string, date: string | null }} PullCommit `date`: when it was committed (the committer's date, else the author's), or null when the forge gave none
  * @typedef {'queued' | 'running' | 'success' | 'failure' | 'neutral' | 'skipped' | 'cancelled'} CheckState
  * @typedef {{ id: string, name: string, state: CheckState, url: string | null, rerunnable: boolean }} Check
@@ -93,10 +97,10 @@
  *   createFile(file: { branch: string, path: string, content: string, message: string }): Promise<{ sha: string }>,
  *   createPull(pull: { title: string, body: string, head: string, base: string, draft: boolean }): Promise<Pull>,
  *   createIssue(issue: { title: string, body: string, labels?: string[] }): Promise<Issue>,
- *   pullFiles(n: number): Promise<PullFile[]>,
+ *   pullFiles(n: number, opts?: { whole?: boolean }): Promise<PullFile[]>,
  *   pullCommits(n: number): Promise<PullCommit[]>,
  *   compare(base: string, head: string): Promise<PullFile[]>,   // the files a branch changes against another (optional: a forge that cannot list them throws `invalid`)
- *   comments(n: number, opts?: { since?: string }): Promise<Comment[]>,
+ *   comments(n: number, opts?: { since?: string, whole?: boolean }): Promise<Comment[]>,
  *   comment(n: number, body: string): Promise<Comment>,
  *   editComment(id: string, body: string): Promise<Comment>,
  *   checks(ref: string): Promise<Check[]>,
@@ -107,6 +111,8 @@
  *   runs(query?: RunQuery): Promise<Run[]>,
  *   branches(): Promise<Branch[]>,
  *   file(ref: string, path: string): Promise<string | null>,
+ *   ahead(base: string, sha: string): Promise<{ tip: string | null, total: number | null, commits: { sha: string, parents: string[] }[] | null } | null>,
+ *   tree(sha: string): Promise<{ name: string, type: string, mode: string, sha: string }[]>,
  *   fileBytes(ref: string, path: string, opts?: { maxBytes?: number }): Promise<Buffer | null>,
  *   defaultBranch(): Promise<string>,
  *   tags(): Promise<Tag[]>,
@@ -133,7 +139,7 @@ import { ForgeError, FILE_MAX_BYTES } from './forge-http.js';
 export { ForgeError, rateLimitWords } from './forge-http.js';
 
 /** The calls of the interface (spec 0001 section 3, with `pull(n)`), and `rateLimit()`: what the last answer said is left */
-export const FORGE_METHODS = Object.freeze(['me', 'permission', 'issues', 'searchIssues', 'pulls', 'changed', 'pull', 'issue', 'pullFiles', 'pullCommits', 'comments', 'comment', 'editComment', 'checks', 'rerun', 'merge', 'catchUp', 'sameChange', 'runs', 'branches', 'file', 'fileBytes', 'defaultBranch', 'tags', 'tag', 'createReleaseDraft', 'createBranch', 'createFile', 'createPull', 'createIssue', 'rateLimit']);
+export const FORGE_METHODS = Object.freeze(['me', 'permission', 'issues', 'searchIssues', 'pulls', 'changed', 'pull', 'issue', 'pullFiles', 'pullCommits', 'comments', 'comment', 'editComment', 'checks', 'rerun', 'merge', 'catchUp', 'sameChange', 'runs', 'branches', 'file', 'fileBytes', 'ahead', 'tree', 'defaultBranch', 'tags', 'tag', 'createReleaseDraft', 'createBranch', 'createFile', 'createPull', 'createIssue', 'rateLimit']);
 export const PERMISSIONS = Object.freeze(['admin', 'maintain', 'write', 'triage', 'read', 'none']);
 /** A check that has finished and does not stand in the way: success, or one the forge says does not count */
 export const GREEN_STATES = Object.freeze(['success', 'neutral', 'skipped']);
@@ -292,6 +298,10 @@ export function wrap(a, forge) {
   return Object.freeze({
     forge: /** @type {'github' | 'forgejo'} */ (forge.type),
     repo: forge.repo,
+    /** The spec approvers' logins (server/approvers.js `forgeOf`): whose reviews count besides the maintainers' */
+    approvers: Object.freeze([...(forge.approvers ?? [])]),
+    /** What such an approval may cover (`paths`), whether it starts a run (`builds`), and how the repo merges (`mergeMethod`) */
+    approverRules: Object.freeze({ paths: Object.freeze([...(forge.approverRules?.paths ?? [])]), builds: forge.approverRules?.builds === true, mergeMethod: forge.approverRules?.mergeMethod ?? null }),
     me: async () => a.me(),
     permission: async (repo, login) => {
       if (!REPO.test(String(repo))) throw invalid('A repo is "owner/name".');
@@ -312,7 +322,7 @@ export function wrap(a, forge) {
       if (typeof words !== 'string' || !/^[\w./ -]{3,200}$/.test(words) || !words.trim()) throw invalid('Search for plain words: letters, digits, spaces, ".", "/", "-", "_".');
       return a.searchIssues(words.trim());
     },
-    pullFiles: async (n) => a.pullFiles(number(n)),
+    pullFiles: async (n, opts) => a.pullFiles(number(n), { whole: opts?.whole === true }),
     pullCommits: async (n) => a.pullCommits(number(n)),
     compare: async (base, head) => {
       if (typeof a.compare !== 'function') throw invalid('This forge does not list the files of a comparison.');
@@ -322,7 +332,7 @@ export function wrap(a, forge) {
       if (opts !== undefined && (opts === null || typeof opts !== 'object' || Array.isArray(opts))) throw invalid('The options are an object.');
       const since = opts && opts.since;
       if (since !== undefined && (typeof since !== 'string' || !ISO_TIME.test(since) || Number.isNaN(Date.parse(since)))) throw invalid('since is a time like 2026-11-05T09:00:00Z.');
-      return a.comments(number(n), since === undefined ? {} : { since: new Date(since).toISOString() });
+      return a.comments(number(n), { ...(since === undefined ? {} : { since: new Date(since).toISOString() }), ...(opts?.whole === true ? { whole: true } : {}) });
     },
     comment: async (n, body) => a.comment(number(n), text(body, 'The comment')),
     editComment: async (id, body) => {
@@ -341,12 +351,13 @@ export function wrap(a, forge) {
     },
     merge: async (n, opts) => {
       number(n);
-      const { onlyIfGreen, method = 'merge', sha } = opts || {};
+      const { onlyIfGreen, method = 'merge', sha, base } = opts || {};
       if (onlyIfGreen !== true) throw invalid('cornfield only lands a pull request whose checks are green: pass { onlyIfGreen: true }.');
       if (!MERGE_METHODS.includes(method)) throw invalid(`The merge method is one of ${MERGE_METHODS.join(', ')}.`);
       if (sha !== undefined && (typeof sha !== 'string' || !/^[0-9a-f]{7,64}$/i.test(sha))) throw invalid('The commit to land is a sha.');
       const pr = await a.pull(n);
       if (pr.state !== 'open') throw new ForgeError(`Pull request #${n} is ${pr.state}; only an open one can land.`, { code: 'conflict' });
+      if (base !== undefined && pr.base.ref !== base) throw new ForgeError(`Pull request #${n} goes into ${pr.base.ref} now, not ${base}.`, { code: 'conflict' });
       if (pr.draft) throw new ForgeError(`Pull request #${n} is a draft; mark it ready first.`, { code: 'conflict' });
       // The head the caller looked at, and confirmed, is the head that lands: a push since is for them to look at again
       if (sha !== undefined && sha.toLowerCase() !== pr.head.sha.toLowerCase()) {
@@ -381,6 +392,8 @@ export function wrap(a, forge) {
       inRepo(ref, path);
       return a.file(ref, path);
     },
+    ahead: async (base, sha) => a.ahead(branchName(base, 'The base branch'), fullSha(sha)),
+    tree: async (sha) => a.tree(fullSha(sha)),
     fileBytes: async (ref, path, { maxBytes = FILE_MAX_BYTES } = {}) => {
       inRepo(ref, path);
       if (!Number.isSafeInteger(maxBytes) || maxBytes < 1) throw invalid('The size limit is a whole number of bytes above 0.');

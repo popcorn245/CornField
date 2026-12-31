@@ -46,8 +46,10 @@
  */
 
 import { ForgeError, isGreen, isMaintainer } from './forge.js';
+import { approverProblem, isApprover } from './approvers.js';
+import { findMaintainerForge } from './maintainer-forge.js';
 import { landPull, mergeMethodOf } from './forge-actions.js';
-import { latestReview, postNote, proposalHash } from './reviews.js';
+import { latestReview, postNote, proposalHash, reviewComments } from './reviews.js';
 import { pullProposals, readPullProposal } from './proposal-pulls.js';
 import { sameOrigin } from './proposals.js';
 import { Refused, countAttempt } from './throttle.js';
@@ -146,10 +148,11 @@ export function createLander({ config, where, auth, hooks = null, now = Date.now
   async function notApproved(forge, pull) {
     const entries = await pullProposals(forge, folder, pull);
     if (!entries.length) return null;
-    const comments = await forge.comments(pull.number);
+    const comments = await reviewComments(forge, pull.number);
+    const asked = new Map();
     const out = [];
     for (const e of entries) {
-      const review = await latestReview(forge, pull.number, e.slug, comments);
+      const review = await latestReview(forge, pull.number, e.slug, comments, asked);
       const ok = !!review && review.verdict === 'approved' && typeof review.proposal === 'string' && review.proposal === proposalHash(await readPullProposal(forge, folder, e));
       if (!ok) out.push(e.slug);
     }
@@ -233,38 +236,59 @@ export function createLander({ config, where, auth, hooks = null, now = Date.now
       // The approver, now: their sign-in is theirs, and a maintainer is what lands
       const me = await forge.me();
       if (String(me.id) !== job.userId) return end(job, 'left-open', 'sign in to land');
-      if (!isMaintainer(await forge.permission(repo, me.login))) return leftOpen(job, `${oneLine(me.login, NAME_MAX)} is not a maintainer of the repo now`, forge);
+      const permission = await forge.permission(repo, me.login);
+      // Who merges: the approver themself, or for a spec approver (server/approvers.js) a maintainer who is signed in
+      let by = { forge, login: me.login };
+      let forApprover = null;
+      if (!isMaintainer(permission)) {
+        if (!isApprover(forge.approvers, me.login, permission, me.id)) return leftOpen(job, `${oneLine(me.login, NAME_MAX)} is not a maintainer of the repo now`, forge);
+        // Asked first: with nobody to land it, the pull request is not read commit by commit at every look
+        const found = await findMaintainerForge({ auth, repo, now });
+        if (!found) return log(`#${job.pull} waits`, 'no maintainer is signed in to land what a spec approver approved');
+        const problem = await approverProblem(forge, job.pull, job.sha);
+        if (problem) return leftOpen(job, `it ${oneLine(problem, 250)}, so a maintainer lands it`, forge);
+        forApprover = { base: await forge.defaultBranch() };
+        by = found;
+      }
       // Every proposal of the PR approved as it is now, not only the one that started this: else it waits, saying nothing
       if (!(await allApproved(forge, pull))) return;
       const method = mergeMethodOf(config);
       if (job.over || closed) return;
       try {
-        if (exact() && (await forge.catchUp(job.pull, job.sha))) return;
+        if (exact() && (await by.forge.catchUp(job.pull, job.sha))) return;
       } catch (err) {
-        return await merging(job, forge, err);
+        return await merging(job, forge, err, by.login);
       }
       // Stopped (cancelled, approved again, or the server shutting down) while the forge was being asked: nothing more is done
       if (job.over || closed) return;
       let landed;
       try {
-        landed = await landPull({ forge, config, where, hooks, auth }, job.pull, job.sha, me.login);
+        landed = await landPull({ forge: by.forge, config, where, hooks, auth, forApprover }, job.pull, job.sha, me.login);
       } catch (err) {
         // The base moved between the look and the merge: rebased again, not left open
         if (exact() && err instanceof ForgeError && err.code === 'conflict') {
           try {
-            if (await forge.catchUp(job.pull, job.sha)) return;
+            if (await by.forge.catchUp(job.pull, job.sha)) return;
           } catch (again) {
-            return await merging(job, forge, again);
+            return await merging(job, forge, again, by.login);
           }
         }
-        return await merging(job, forge, err);
+        return await merging(job, forge, err, by.login);
       }
       job.over = true;
       if (job.timer !== null) timer.clearTimeout(job.timer);
       jobs.delete(job.pull);
       await setState(job, 'landed');
+      if (by.login !== me.login) {
+        // The forge shows the maintainer as who merged: the pull request says whose decision it was
+        try {
+          await postNote(forge, job.pull, `Landed on the approval of ${oneLine(me.login, NAME_MAX)}, a spec approver. It was merged with the sign-in of ${oneLine(by.login, NAME_MAX)}, who did not approve it.`);
+        } catch (err) {
+          log(`the note on #${job.pull} could not be posted`, err);
+        }
+      }
       try {
-        await auth.record({ login: me.login, action: 'merge', target: targetOf(job.pull), request: { action: 'merge', number: job.pull, sha: job.sha, method, via: 'approval', slug: job.slug }, status: 200, answer: { ok: true, merged: true, number: job.pull, sha: landed.sha, head: job.sha, method } });
+        await auth.record({ login: me.login, action: 'merge', target: targetOf(job.pull), request: { action: 'merge', number: job.pull, sha: job.sha, method, via: 'approval', slug: job.slug, ...(by.login !== me.login ? { landedAs: by.login } : {}) }, status: 200, answer: { ok: true, merged: true, number: job.pull, sha: landed.sha, head: job.sha, method } });
       } catch (err) {
         log(`the audit row of the landing of #${job.pull} could not be written`, err);
       }
@@ -276,8 +300,11 @@ export function createLander({ config, where, auth, hooks = null, now = Date.now
   }
 
   /** What a refused merge means: not ready yet (wait), the head moved (cancelled), or a refusal for good (left open) */
-  async function merging(job, forge, err) {
+  async function merging(job, forge, err, as) {
     if (!(err instanceof ForgeError)) throw err;
+    // Landing for a spec approver with a maintainer's sign-in: a refused one is the maintainer's, not the approver's, and the next look tries another
+    const borrowed = as !== job.login;
+    if (borrowed && err.code === 'unauthorized') return log(`#${job.pull} waits`, `the forge refused the sign-in of ${as}, which was to land it`);
     if (err.code === 'unauthorized') return end(job, 'left-open', 'sign in to land');
     if (err.code === 'not-green' || err.code === 'rate-limited' || err.code === 'unavailable') return;
     if (err.code === 'conflict') {
@@ -293,7 +320,7 @@ export function createLander({ config, where, auth, hooks = null, now = Date.now
       }
       if (pull.draft) return;
     }
-    return leftOpen(job, oneLine(err.message, 300).replace(/\.$/, ''), forge);
+    return leftOpen(job, `${borrowed ? `with the sign-in of ${oneLine(as, NAME_MAX)}: ` : ''}${oneLine(err.message, 300).replace(/\.$/, '')}`, forge);
   }
 
   /** A look, now or after a wait; schedules the next unless the landing ended */
@@ -365,13 +392,13 @@ export function createLander({ config, where, auth, hooks = null, now = Date.now
   }
 
   /**
-   * Picks up what a restart left: a pending row is waited for again, from when it started; one that is not pending, or whose
+   * Picks up what a restart left: a pending row is waited for again, from when it started; one that is over (but a cancelled one, see `stopped`), or whose
    * time ran out while cornfield was away, is dropped (the timed-out one with an audit row).
    */
   async function resume() {
     if (closed) return;
     const db = await auth.store();
-    db.prepare("DELETE FROM landings WHERE repo = ? AND state <> 'pending'").run(repo);
+    db.prepare("DELETE FROM landings WHERE repo = ? AND state NOT IN ('pending', 'cancelled')").run(repo);
     const rows = /** @type {LandingRow[]} */ (db.prepare("SELECT * FROM landings WHERE repo = ? AND state = 'pending'").all(repo));
     const looks = [];
     for (const row of rows) {
@@ -422,6 +449,11 @@ export function createLander({ config, where, auth, hooks = null, now = Date.now
     return true;
   }
 
+  /** Whether a landing of PR `pull` was cancelled at the head `sha` and nobody has approved it since: a spec approver does not start it again */
+  async function stopped(pull, sha) {
+    return (await auth.store()).prepare("SELECT 1 FROM landings WHERE repo = ? AND pull = ? AND sha = ? AND state = 'cancelled'").get(repo, pull, String(sha).toLowerCase()) !== undefined;
+  }
+
   /** Waits for the looks in flight (the tests', and a clean shutdown's) */
   async function idle() {
     while (looking.size) await Promise.allSettled([...looking]);
@@ -434,7 +466,7 @@ export function createLander({ config, where, auth, hooks = null, now = Date.now
     waits.clear();
   }
 
-  return { start, resume, pending, waiting, cancel, idle, close };
+  return { start, resume, pending, waiting, stopped, cancel, idle, close };
 }
 
 /** @typedef {ReturnType<typeof createLander>} Lander */

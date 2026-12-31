@@ -47,7 +47,8 @@
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { isMaintainer, ForgeError } from './forge.js';
+import { ForgeError, isMaintainer } from './forge.js';
+import { approverProblem, isApprover } from './approvers.js';
 import { PROPOSAL_FILE, isUnder } from './files.js';
 import { MAX_MOCKUPS, mockupPathProblem } from '../core/proposal.js';
 import { defuse } from './defuse.js';
@@ -138,10 +139,10 @@ const FENCE = '```';
  * then the fenced block.
  * @param {string} slug
  * @param {Review} review
- * @param {{ login: string, carriedOver?: string, via?: ApiVia }} by who sent it; `carriedOver` is the day of a Stage 1 review being migrated;
+ * @param {{ login: string, carriedOver?: string, via?: ApiVia, head?: string }} by who sent it; `head`: the commit a send-back is about, kept at the end where nobody reads it; `carriedOver` is the day of a Stage 1 review being migrated;
  *   `via` says it came through the review API (server/review-api.js) with the token of that label, which the line names (never the token)
  */
-export function reviewComment(slug, review, { login, carriedOver, via }) {
+export function reviewComment(slug, review, { login, carriedOver, via, head }) {
   const verdict = review.verdict === 'approved' ? 'Approved' : 'Sent back';
   const withEdits = review.edits.length ? ` with ${plural(review.edits.length, 'edit')}` : '';
   const how = carriedOver ? `${login}, in cornfield on ${carriedOver}; carried over from before reviews were comments`
@@ -152,8 +153,11 @@ export function reviewComment(slug, review, { login, carriedOver, via }) {
   const shown = via ? defuse(review.note.trim()) : review.note.trim();
   const quoted = shown ? `\n\n${shown.split(/\r?\n/).map((l) => (l ? `> ${l}` : '>')).join('\n')}` : '';
   const json = JSON.stringify({ verdict: review.verdict, note: review.note, edits: review.edits, ...(review.mockups ? { mockups: review.mockups } : {}), ...(review.proposal ? { proposal: review.proposal } : {}) }, null, 2);
-  return `${line}${quoted}\n\n${FENCE}${REVIEW_TAG} ${slug}\n${json}\n${FENCE}`;
+  return `${line}${quoted}\n\n${FENCE}${REVIEW_TAG} ${slug}\n${json}\n${FENCE}${head && review.verdict === 'notes' ? `\n\n<!-- cornfield head: ${head} -->` : ''}`;
 }
+
+/** The commit a send-back says it is about, or null (one written by hand, or from before it was kept) */
+const headOf = (body) => /<!-- cornfield head: ([0-9a-f]{40,64}) -->\s*$/i.exec(String(body))?.[1].toLowerCase() ?? null;
 
 const BLOCK = new RegExp(`^${FENCE}${REVIEW_TAG}[ \\t]+([A-Za-z0-9][A-Za-z0-9._-]*)[ \\t]*\\n([\\s\\S]*?)\\n${FENCE}[ \\t]*$`, 'gm');
 
@@ -179,31 +183,78 @@ export function parseReviewBlocks(body) {
   return out;
 }
 
+/** The comments a decision about a review rests on: all of them where the config names spec approvers, since a maintainer's no must not be missed */
+export const reviewComments = (forge, n) => forge.comments(n, forge.approvers?.length ? { whole: true } : undefined);
+
+/** @typedef {Map<string, Promise<any>>} Asked what was asked of the forge during one read (who may do what, whether a PR is an approver's to approve), shared by the caller across several PRs and never kept longer */
+
+/** Whether a comment's author maintains the repo or is a spec approver now, or neither; asked once each */
+function kindOf(forge, comment, /** @type {Asked} */ asked) {
+  const { login } = comment.author;
+  const key = `${login}|${comment.authorId ?? ''}`;
+  // the answer is kept as a promise, so PRs read side by side ask about one person once
+  if (!asked.has(key)) asked.set(key, Promise.resolve(forge.permission(forge.repo, login)).then((permission) => (isMaintainer(permission) ? 'maintainer' : isApprover(forge.approvers, login, permission, comment.authorId) ? 'approver' : null)));
+  return /** @type {Promise<'maintainer' | 'approver' | null>} */ (asked.get(key));
+}
+
+const blockOf = (comment, slug) => (comment.author ? parseReviewBlocks(comment.body).filter((b) => b.slug === slug).pop() : undefined);
+const foundIn = (comment, slug, review) => ({ version: 1, slug, ...review, at: comment.createdAt, by: comment.author.login, comment: { id: comment.id, url: comment.url } });
+
 /**
- * The review of proposal `slug` on PR `n`: the latest comment by an admin that holds one for it, or null. Authors are
+ * The maintainer's send-back of `slug` that stands at `head`, or null: the latest review of it by a maintainer, when that sent it back at this
+ * very commit (or does not say at which). Only a maintainer's approval, or a new commit, clears it: a spec approver's approval does not.
+ * One somebody may have rewritten stands too, as `edited`.
+ * @param {import('./forge.js').Forge} forge
+ * @param {string} slug
+ * @param {string} head
+ * @param {import('./forge.js').Comment[]} comments
+ * @param {Asked} [asked]
+ * @returns {Promise<(FoundReview & { edited?: boolean }) | null>}
+ */
+export async function standingSendBack(forge, slug, head, comments, asked = new Map()) {
+  for (let i = comments.length - 1; i >= 0; i--) {
+    const c = comments[i];
+    const found = blockOf(c, slug);
+    if (!found || (await kindOf(forge, c, asked)) !== 'maintainer') continue;
+    if (wasEdited(c)) return { ...foundIn(c, slug, found.review), edited: true };
+    if (found.review.verdict !== 'notes') return null;
+    const at = headOf(c.body);
+    return at === null || at === head.toLowerCase() ? foundIn(c, slug, found.review) : null;
+  }
+  return null;
+}
+
+/**
+ * The review of proposal `slug` on PR `n`: the latest comment by a maintainer or a spec approver that holds one for it, or null. Authors are
  * asked about newest first, once each, and only when their comment holds a review of this slug; a forge that cannot
- * say throws, rather than let an older review stand in for a newer one.
+ * say throws, rather than let an older review stand in for a newer one. A spec approver's approval counts only while the PR is theirs to
+ * approve (`approverProblem`, however the comment came to be there) and no maintainer's send-back stands at its head.
  * @param {import('./forge.js').Forge} forge
  * @param {number} n
  * @param {string} slug
  * @param {import('./forge.js').Comment[]} [comments] when the caller already has them
- * @param {Map<string, Promise<boolean>>} [admins] who was found to be a maintainer, shared by the caller across one read of several PRs (never kept longer)
+ * @param {Asked} [asked]
  * @returns {Promise<FoundReview | null>}
  */
-export async function latestReview(forge, n, slug, comments, admins = new Map()) {
-  const all = comments ?? (await forge.comments(n));
+export async function latestReview(forge, n, slug, comments, asked = new Map()) {
+  const all = comments ?? (await reviewComments(forge, n));
   for (let i = all.length - 1; i >= 0; i--) {
     const c = all[i];
-    if (!c.author) continue; // a deleted account: nobody to ask about
-    const found = parseReviewBlocks(c.body).filter((b) => b.slug === slug).pop();
+    const found = blockOf(c, slug); // a deleted account's: nobody to ask about
     if (!found) continue;
-    const login = c.author.login;
-    // the answer is kept as a promise, so PRs read side by side ask about one person once
-    if (!admins.has(login)) admins.set(login, Promise.resolve(forge.permission(forge.repo, login)).then(isMaintainer));
-    if (!(await admins.get(login))) continue;
-    // A maintainer's review someone may have rewritten: it does not stand, and an older one does not take its place
-    if (wasEdited(c)) return null;
-    return { version: 1, slug, ...found.review, at: c.createdAt, by: login, comment: { id: c.id, url: c.url } };
+    const kind = await kindOf(forge, c, asked);
+    if (!kind) continue;
+    // A counted review someone may have rewritten: it does not stand, and an older one does not take its place. A spec approver's is passed over: it hides no maintainer's
+    if (wasEdited(c)) { if (kind === 'approver') continue; return null; }
+    if (kind === 'approver' && found.review.verdict === 'approved') {
+      const key = `#${n}`;
+      if (!asked.has(key)) asked.set(key, Promise.resolve(forge.pull(n)).then(async (pull) => ({ head: pull.head.sha, problem: await approverProblem(forge, n, pull.head.sha, pull) })));
+      const { head, problem } = await asked.get(key);
+      if (problem) continue;
+      const back = await standingSendBack(forge, slug, head, all, asked);
+      if (back) return back.edited ? null : back;
+    }
+    return foundIn(c, slug, found.review);
   }
   return null;
 }
@@ -215,10 +266,10 @@ export async function latestReview(forge, n, slug, comments, admins = new Map())
  * @param {number} n
  * @param {string} slug
  * @param {Review} review a checked review (`validateReview`)
- * @param {{ login: string, record?: (entry: AuditEntry) => Promise<void> | void, carriedOver?: string, via?: ApiVia }} who `via`: the review came through the API, with this token (its id and label go in the comment and the audit row)
+ * @param {{ login: string, record?: (entry: AuditEntry) => Promise<void> | void, carriedOver?: string, via?: ApiVia, head?: string }} who `head`: the commit reviewed; `via`: the review came through the API, with this token (its id and label go in the comment and the audit row)
  * @returns {Promise<FoundReview>}
  */
-export async function postReview(forge, n, slug, review, { login, record, carriedOver, via }) {
+export async function postReview(forge, n, slug, review, { login, record, carriedOver, via, head }) {
   const target = `${forge.repo}#${n}`;
   const request = { slug, ...review, ...(carriedOver ? { migrated: carriedOver } : {}), ...(via ? { via: 'api', token: via.token } : {}) };
   const audit = async (status, answer) => {
@@ -229,7 +280,7 @@ export async function postReview(forge, n, slug, review, { login, record, carrie
       console.error(`[cornfield] the review of ${target} was posted but could not be written to the audit table: ${err.message}`);
     }
   };
-  const body = reviewComment(slug, review, { login, carriedOver, via });
+  const body = reviewComment(slug, review, { login, carriedOver, via, head });
   try {
     if (body.length > MAX_COMMENT_CHARS) throw new ForgeError(`That review is too long for a comment (${body.length} characters, at most ${MAX_COMMENT_CHARS}); shorten the note or send fewer edits.`, { code: 'invalid' });
     const comment = await forge.comment(n, body);

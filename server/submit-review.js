@@ -41,13 +41,14 @@
  */
 
 import { ForgeError, isMaintainer } from './forge.js';
+import { approverProblem, isApprover } from './approvers.js';
 import { PROPOSAL_FILE } from './files.js';
 import { findPullProposal, forgeWords, forgetReviewState, readPullProposal } from './proposal-pulls.js';
 import { hashPullMockups } from './mockups.js';
-import { latestReview, postReview, proposalHash, validateReview } from './reviews.js';
+import { latestReview, postReview, proposalHash, reviewComments, standingSendBack, validateReview } from './reviews.js';
 import { forgetDecision } from './decision.js';
 import { Refused, countAttempt, throttle } from './throttle.js';
-import { proposalPayload } from './hooks.js';
+import { byApprover, proposalPayload } from './hooks.js';
 
 const SHA256 = /^[0-9a-f]{64}$/;
 const MAX_PULL = 999_999_999;
@@ -118,7 +119,9 @@ export async function submitReview(ctx, { pull, slug, review, sha256 = null, hea
     const forge = await ctx.forge();
     const me = await forge.me();
     if (String(me.id) !== who.userId) throw new Refused(403, 'The forge says this sign-in is someone else now; sign in again.', 'forbidden');
-    if (!isMaintainer(await forge.permission(repo, me.login))) throw new Refused(403, `${me.login} no longer maintains this repo, so the forge would not count the review.`, 'forbidden');
+    const permission = await forge.permission(repo, me.login);
+    const maintains = isMaintainer(permission);
+    if (!maintains && !isApprover(forge.approvers, me.login, permission, me.id)) throw new Refused(403, `${me.login} no longer maintains this repo, so the forge would not count the review.`, 'forbidden');
 
     const entry = await findPullProposal(forge, ctx.where, slug, pull);
     if (!entry) throw new Refused(404, `Pull request #${pull} is not open or does not hold the proposal ${slug}.`, 'not-found');
@@ -128,6 +131,14 @@ export async function submitReview(ctx, { pull, slug, review, sha256 = null, hea
     if (typeof headSha === 'string' && headSha.toLowerCase() !== String(entry.sha).toLowerCase()) throw new Refused(409, `Pull request #${pull} was pushed to since you looked (its head is ${String(entry.sha).slice(0, 7)} now, not ${headSha.slice(0, 7)}); nothing was posted. Look at it again, then review that.`, 'conflict');
 
     let checkedReview = checked.value;
+    // A spec approver approves specs only, and never over a maintainer's no at the same commit (server/approvers.js)
+    if (!maintains && checkedReview.verdict === 'approved') {
+      const problem = await approverProblem(forge, pull, entry.sha);
+      if (problem) throw new Refused(403, `Pull request #${pull} ${problem}, so a maintainer approves it.`, 'forbidden');
+      const back = await standingSendBack(forge, slug, entry.sha, await reviewComments(forge, pull));
+      if (back) throw new Refused(409, `${back.by} sent ${slug} back as it is now; a maintainer approves it, or it changes first.`, 'conflict');
+      if (await ctx.lander?.stopped(pull, entry.sha)) throw new Refused(409, `A maintainer stopped the landing of pull request #${pull} as it is now; a maintainer approves it, or it changes first.`, 'conflict');
+    }
     if (checkedReview.verdict === 'approved') {
       checkedReview = { ...checkedReview, proposal: head };
       const mockups = await hashPullMockups(forge, ctx.where, entry);
@@ -147,12 +158,12 @@ export async function submitReview(ctx, { pull, slug, review, sha256 = null, hea
         return { ...standing, posted: false };
       }
     }
-    const posted = await postReview(forge, pull, slug, checkedReview, { login: me.login, record, via });
+    const posted = await postReview(forge, pull, slug, checkedReview, { login: me.login, record, via, head: entry.sha });
     forgetReviewState(ctx.where, pull); // the listing's review state for this PR is read again (spec 0010)
     forgetDecision(ctx.where, pull); // and the line above Approve: an approval can start a landing
     // The one place a review is posted, so the button and the API fire the same event; the actor is who the forge says
     // the poster is (with the API, the token's owner), never a name the caller sent
-    ctx.hooks?.emit(posted.verdict === 'approved' ? 'spec.approved' : 'spec.sentBack', () => proposalPayload(forge, ctx.where, entry, { actor: me.login, note: checkedReview.note, edits: checkedReview.edits }));
+    ctx.hooks?.emit(posted.verdict === 'approved' ? 'spec.approved' : 'spec.sentBack', () => proposalPayload(forge, ctx.where, entry, { actor: me.login, note: checkedReview.note, edits: checkedReview.edits, ...(maintains ? {} : byApprover(forge.approverRules)) }));
     if (posted.verdict === 'approved' && ctx.lander) {
       const { lander } = ctx;
       Promise.resolve()

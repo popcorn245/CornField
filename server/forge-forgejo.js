@@ -30,7 +30,7 @@
  *     it is read. A listing is paged 50 at a time (the most it gives by default) and follows `Link`.
  */
 
-import { createClient, ForgeError, FILE_MAX_BYTES } from './forge-http.js';
+import { createClient, ForgeError, FILE_MAX_BYTES, MAX_PAGES } from './forge-http.js';
 
 const NAME = 'Forgejo';
 const PER_PAGE = 50;
@@ -81,6 +81,9 @@ const toPull = (p) => ({
 });
 
 const FILE_STATUS = { added: 'added', copied: 'added', deleted: 'removed', removed: 'removed', renamed: 'renamed', modified: 'modified', changed: 'modified', unchanged: 'modified' };
+/** Commits with their parents; null when the forge did not list them */
+const toAhead = (commits) => (Array.isArray(commits) && commits.every((c) => typeof c.sha === 'string' && Array.isArray(c.parents)) ? commits.map((c) => ({ sha: c.sha, parents: c.parents.map((p) => String(p.sha)) })) : null);
+const toEntry = (e) => ({ name: String(e.path), type: String(e.type), mode: String(e.mode), sha: String(e.sha) });
 /** @returns {import('./forge.js').PullFile} */
 const toFile = (f) => ({ path: f.filename, status: FILE_STATUS[f.status] || 'modified', previousPath: f.previous_filename || null, additions: f.additions ?? 0, deletions: f.deletions ?? 0 });
 
@@ -88,7 +91,7 @@ const toFile = (f) => ({ path: f.filename, status: FILE_STATUS[f.status] || 'mod
 /** @returns {import('./forge.js').PullCommit} */
 const toCommit = (c) => ({ sha: String(c.sha ?? ''), message: typeof c.commit?.message === 'string' ? c.commit.message : '', date: c.commit?.committer?.date ?? c.commit?.author?.date ?? null });
 
-const toComment = (c) => ({ id: String(c.id), author: author(c.user), body: c.body ?? '', url: c.html_url, createdAt: c.created_at, updatedAt: c.updated_at });
+const toComment = (c) => ({ id: String(c.id), author: author(c.user), authorId: c.user?.id == null ? null : String(c.user.id), body: c.body ?? '', url: c.html_url, createdAt: c.created_at, updatedAt: c.updated_at });
 
 // A warning does not count as passing, so it stands in the way like a failure
 const STATUS_STATE = { success: 'success', skipped: 'skipped', failure: 'failure', error: 'failure', warning: 'failure', pending: 'running' };
@@ -282,8 +285,8 @@ export function createForgejoForge(forge, { token = null, fetch, apiUrl, timeout
       return made.length ? { ...issue, labelsMade: made } : issue;
     },
 
-    async pullFiles(n) {
-      return (await client.list(`repos/${repo}/pulls/${n}/files?limit=${PER_PAGE}`, { what: `the files of ${pullWhat(n)}` })).map(toFile);
+    async pullFiles(n, { whole = false } = {}) {
+      return (await client.list(`repos/${repo}/pulls/${n}/files?limit=${PER_PAGE}`, { what: `the files of ${pullWhat(n)}`, whole })).map(toFile);
     },
 
     async compare(base, head) {
@@ -297,8 +300,8 @@ export function createForgejoForge(forge, { token = null, fetch, apiUrl, timeout
       return (await client.list(`repos/${repo}/pulls/${n}/commits?limit=${PER_PAGE}`, { what: `the commits of ${pullWhat(n)}` })).map(toCommit);
     },
 
-    async comments(n, { since } = {}) {
-      return (await client.list(`repos/${repo}/issues/${n}/comments?limit=${PER_PAGE}${since ? `&since=${enc(since)}` : ''}`, { what: `the comments on #${n} in ${forge.repo}` })).map(toComment);
+    async comments(n, { since, whole = false } = {}) {
+      return (await client.list(`repos/${repo}/issues/${n}/comments?limit=${PER_PAGE}${since ? `&since=${enc(since)}` : ''}`, { what: `the comments on #${n} in ${forge.repo}`, whole })).map(toComment);
     },
 
     async comment(n, body) {
@@ -405,6 +408,26 @@ export function createForgejoForge(forge, { token = null, fetch, apiUrl, timeout
       // draft: true always. A draft makes no tag until someone publishes it on Forgejo
       const { body: made } = await client.request('POST', `repos/${repo}/releases`, { body: { tag_name: tag, name, body, draft: true, prerelease: false }, what: `a release draft in ${forge.repo}` });
       return { id: String(made.id), url: made.html_url, draft: made.draft === true };
+    },
+
+    async ahead(base, sha) {
+      const branch = await client.request('GET', `repos/${repo}/branches/${segments(base)}`, { what: `the branch ${base}`, allow: [404] });
+      const tip = branch.body?.commit?.id;
+      if (branch.status === 404 || typeof tip !== 'string') return null;
+      const { status, body } = await client.request('GET', `repos/${repo}/compare/${enc(tip)}...${enc(sha)}`, { what: `the commits of ${sha.slice(0, 7)} that ${base} lacks`, allow: [404] });
+      return status === 404 ? null : { tip, total: body?.total_commits ?? null, commits: toAhead(body?.commits) };
+    },
+
+    async tree(sha) {
+      const out = [];
+      for (let page = 1; page <= MAX_PAGES; page++) {
+        const { body } = await client.request('GET', `repos/${repo}/git/trees/${enc(sha)}?page=${page}&per_page=1000`, { what: `the files at ${sha.slice(0, 7)}` });
+        if (!Array.isArray(body?.tree) || typeof body.truncated !== 'boolean') break;
+        out.push(...body.tree.map(toEntry));
+        if (!body.truncated) return out;
+        if (!body.tree.length) break;
+      }
+      throw new ForgeError(`Forgejo did not list every file at ${sha.slice(0, 7)}.`, { code: 'too-large', forge: NAME });
     },
 
     async fileBytes(ref, path, { maxBytes = FILE_MAX_BYTES } = {}) {

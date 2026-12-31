@@ -3437,6 +3437,26 @@
       "r": 20,
       "color": "#14b8a6",
       "desc": "The dotted words (spec 0013 D6): where the page uses a word of the AI coding shelf (core/ai-words.js), the word is marked `data-corn-term=\"<id>\"` and drawn with a dotted underline. (explorer/terms.js)"
+    },
+    {
+      "id": "core-server-approvers",
+      "label": "approvers.js",
+      "type": "core",
+      "file": "server/approvers.js",
+      "summary": "Spec approvers (config `proposals.approvers`, docs/config.md): people who may approve and send back specs without maintaining the repo.",
+      "r": 20,
+      "color": "#14b8a6",
+      "desc": "Spec approvers (config `proposals.approvers`, docs/config.md): people who may approve and send back specs without maintaining the repo. (server/approvers.js)"
+    },
+    {
+      "id": "core-server-maintainer-forge",
+      "label": "maintainer-forge.js",
+      "type": "core",
+      "file": "server/maintainer-forge.js",
+      "summary": "The forge as a maintainer who is signed in to cornfield now, for what cornfield does with nobody at the page (the spec poll, the triggers) and for what a spec approver's own token cannot do (server…",
+      "r": 20,
+      "color": "#14b8a6",
+      "desc": "The forge as a maintainer who is signed in to cornfield now, for what cornfield does with nobody at the page (the spec poll, the triggers) and for what a spec approver's own token cannot do (server… (server/maintainer-forge.js)"
     }
   ],
   "edges": [
@@ -6231,12 +6251,6 @@
     },
     {
       "from": "core-server-spec-poll",
-      "to": "core-server-forge",
-      "dashed": true,
-      "label": "imports"
-    },
-    {
-      "from": "core-server-spec-poll",
       "to": "core-server-proposal-pulls",
       "dashed": true,
       "label": "imports"
@@ -6776,12 +6790,6 @@
     {
       "from": "core-server-triggers",
       "to": "core-server-forge",
-      "dashed": true,
-      "label": "imports"
-    },
-    {
-      "from": "core-server-triggers",
-      "to": "core-server-spec-poll",
       "dashed": true,
       "label": "imports"
     },
@@ -11930,7 +11938,93 @@
       "to": "core-explorer-words-model",
       "dashed": true,
       "label": "imports"
+    },
+    {
+      "from": "pkg-server",
+      "to": "core-server-approvers"
+    },
+    {
+      "from": "pkg-server",
+      "to": "core-server-maintainer-forge"
+    },
+    {
+      "from": "core-cli-cornfield",
+      "to": "core-server-approvers",
+      "dashed": true,
+      "label": "imports"
+    },
+    {
+      "from": "core-server-agent-runs",
+      "to": "core-server-approvers",
+      "dashed": true,
+      "label": "imports"
+    },
+    {
+      "from": "core-server-approvers",
+      "to": "core-server-forge",
+      "dashed": true,
+      "label": "imports"
+    },
+    {
+      "from": "core-server-auth",
+      "to": "core-server-approvers",
+      "dashed": true,
+      "label": "imports"
+    },
+    {
+      "from": "core-server-auth",
+      "to": "core-server-maintainer-forge",
+      "dashed": true,
+      "label": "imports"
+    },
+    {
+      "from": "core-server-lander",
+      "to": "core-server-approvers",
+      "dashed": true,
+      "label": "imports"
+    },
+    {
+      "from": "core-server-lander",
+      "to": "core-server-maintainer-forge",
+      "dashed": true,
+      "label": "imports"
+    },
+    {
+      "from": "core-server-maintainer-forge",
+      "to": "core-server-forge",
+      "dashed": true,
+      "label": "imports"
+    },
+    {
+      "from": "core-server-reviews",
+      "to": "core-server-approvers",
+      "dashed": true,
+      "label": "imports"
+    },
+    {
+      "from": "core-server-server",
+      "to": "core-server-approvers",
+      "dashed": true,
+      "label": "imports"
+    },
+    {
+      "from": "core-server-spec-poll",
+      "to": "core-server-maintainer-forge",
+      "dashed": true,
+      "label": "imports"
+    },
+    {
+      "from": "core-server-submit-review",
+      "to": "core-server-approvers",
+      "dashed": true,
+      "label": "imports"
+    },
+    {
+      "from": "core-server-triggers",
+      "to": "core-server-maintainer-forge",
+      "dashed": true,
+      "label": "imports"
     }
   ],
-  "updatedAt": "2026-12-07T09:10:45.780Z"
+  "updatedAt": "2026-12-31T02:37:07.935Z"
 }

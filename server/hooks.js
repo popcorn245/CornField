@@ -47,7 +47,7 @@
  * dead, slow or wrong changes nothing else in cornfield. Deliveries wait in memory only: a restart forgets the ones
  * still being retried.
  *
- * **What is sent.** `{ event, at, slug, pull, headSha, proposalSha256, actor, note?, edits?, mapUrl }`, built here from
+ * **What is sent.** `{ event, at, slug, pull, headSha, proposalSha256, actor, note?, edits?, byApprover?, builds?, mapUrl }`, built here from
  * a fixed list of fields, so nothing else can leak into it: never file contents, a token or an email. The hook's URL
  * comes only from the maintainer's config and is still treated with care: no redirect is followed, a request is given
  * 10 seconds, and at most `MAX_RESPONSE_BYTES` of the answer are read (it is never kept). The audit rows name the hook's
@@ -252,6 +252,7 @@ export function createHooks({ hooks, secret, fetch: doFetch = globalThis.fetch, 
     };
     if (p.note !== undefined) out.note = p.note;
     if (p.edits !== undefined) out.edits = p.edits;
+    if (p.byApprover === true) { out.byApprover = true; out.builds = p.builds === true; }
     out.mapUrl = publicUrl || null;
     return JSON.stringify(out);
   }
@@ -448,13 +449,16 @@ async function hashOf(read, entry) {
   }
 }
 
+/** What an event says besides when a spec approver, not a maintainer, decided it: whether the config lets that start a build. A receiver that builds reads it */
+export const byApprover = (rules) => ({ byApprover: true, builds: rules?.builds === true });
+
 /**
  * The payload of an event about a proposal on a spec PR: the slug, the PR, its head and the file's hash. `extra` is who
  * acted and, for a review, the note and edits.
  * @param {import('./forge.js').Forge} forge
  * @param {{ proposals: string }} where
  * @param {{ slug: string, sha: string, path: string, pull: { number: number } }} entry
- * @param {{ actor: string | null, note?: string, edits?: object[] }} extra
+ * @param {{ actor: string | null, note?: string, edits?: object[], byApprover?: boolean, builds?: boolean }} extra
  */
 export async function proposalPayload(forge, where, entry, extra) {
   return { slug: entry.slug, pull: entry.pull.number, headSha: entry.sha, proposalSha256: await hashOf((e) => readPullProposal(forge, where, e), entry), ...extra };
@@ -468,12 +472,13 @@ export async function proposalPayload(forge, where, entry, extra) {
  * @param {number} n the landed pull request
  * @param {string} sha the head that landed
  * @param {string} actor
+ * @param {object} [more] `byApprover`, when a spec approver's approval landed it
  */
-export async function landedPayload(forge, where, n, sha, actor) {
+export async function landedPayload(forge, where, n, sha, actor, more = {}) {
   let entry = null;
   try {
     entry = (await pullProposals(forge, where, await forge.pull(n)))[0] ?? null;
   } catch { /* not known: a plain pull request */ }
-  if (!entry) return { slug: null, pull: n, headSha: sha, proposalSha256: null, actor };
-  return { ...(await proposalPayload(forge, where, entry, { actor })), pull: n, headSha: sha };
+  if (!entry) return { slug: null, pull: n, headSha: sha, proposalSha256: null, actor, ...more };
+  return { ...(await proposalPayload(forge, where, entry, { actor, ...more })), pull: n, headSha: sha };
 }

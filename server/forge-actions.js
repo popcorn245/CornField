@@ -58,7 +58,7 @@ import { Refused, throttle, countAttempt, noteRefusedOrigin } from './throttle.j
 
 // The limits live in server/throttle.js (reviews share them); these are re-exported for the callers that always had them here
 export { COOLDOWN_MS, PER_MINUTE, ATTEMPTS_PER_MINUTE, countAttempt } from './throttle.js';
-import { proposalPayload, landedPayload } from './hooks.js';
+import { byApprover, proposalPayload, landedPayload } from './hooks.js';
 import { ideaInput, createIdea, threadsOff } from './threads.js';
 
 /** A request body is a sha and a check's id */
@@ -133,15 +133,15 @@ export const mergeMethodOf = (config) => config.forge.mergeMethod || 'merge';
  * sha (the forge adapter checks open, not a draft, still at `sha`, every check green and its own readiness), then the
  * `pr.landed` hook, then the kept forge answers are let go. Land it (above) and landing on approval (server/lander.js)
  * both call this, so the two cannot differ. Throws what `forge.merge` throws.
- * @param {{ forge: import('./forge.js').Forge, config: any, where?: { proposals: string }, hooks?: import('./hooks.js').Hooks | null, auth: { store: null | (() => Promise<import('node:sqlite').DatabaseSync>) } }} ctx
+ * @param {{ forge: import('./forge.js').Forge, config: any, where?: { proposals: string }, hooks?: import('./hooks.js').Hooks | null, auth: { store: null | (() => Promise<import('node:sqlite').DatabaseSync>) }, forApprover?: { base: string } | null }} ctx
  * @param {number} n
  * @param {string} sha
- * @param {string} login who landed it, for the hook
+ * @param {string} login who landed it, for the hook; with `forApprover` the spec approver whose approval it lands on, into the branch `base` and no other
  * @returns {Promise<{ sha: string }>}
  */
-export async function landPull({ forge, config, where, hooks, auth }, n, sha, login) {
-  const landed = await forge.merge(n, { onlyIfGreen: true, sha, method: mergeMethodOf(config) });
-  hooks?.emit('pr.landed', () => landedPayload(forge, where || { proposals: config.proposals }, n, sha, login));
+export async function landPull({ forge, config, where, hooks, auth, forApprover = null }, n, sha, login) {
+  const landed = await forge.merge(n, { onlyIfGreen: true, sha, method: mergeMethodOf(config), ...(forApprover ? { base: forApprover.base } : {}) });
+  hooks?.emit('pr.landed', () => landedPayload(forge, where || { proposals: config.proposals }, n, sha, login, forApprover ? byApprover(config.approvers) : {}));
   await forgetKept(auth, config);
   return landed;
 }

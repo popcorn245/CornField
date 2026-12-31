@@ -311,6 +311,40 @@ describe('the Forgejo adapter', () => {
     expect(await forge.file('main', 'docs')).toBeNull();
   });
 
+  it('a list that must be whole is an error when it does not end, not its first part', async () => {
+    const on = forgeOn;
+    const endless = (p) => ({ [`GET /repos/owner/name/${p}?limit=50`]: { headers: { link: `<{origin}/repos/owner/name/${p}?limit=50>; rel="next"` }, body: [] } });
+    const forge = await on({ ...endless('pulls/7/files'), ...endless('issues/7/comments') });
+    await forgeError(() => forge.pullFiles(7, { whole: true }), 'too-large');
+    await forgeError(() => forge.comments(7, { whole: true }), 'too-large');
+    expect(await forge.pullFiles(7)).toEqual([]);
+    expect(await forge.comments(7)).toEqual([]);
+  });
+
+  it('tree(): every page, and an error when a page is missing', async () => {
+    const [x, y, z] = ['a', 'b', 'c'].map((c) => c.repeat(40));
+    const at = (sha, page) => `GET /repos/owner/name/git/trees/${sha}?page=${page}&per_page=1000`;
+    const entry = (path) => ({ path, type: 'blob', mode: '100644', sha: z, size: 3 });
+    const forge = await forgeOn({ [at(x, 1)]: { body: { truncated: true, tree: [entry('a.md')] } }, [at(x, 2)]: { body: { truncated: false, tree: [entry('b.md')] } }, [at(y, 1)]: { body: { truncated: true, tree: [] } } });
+    expect((await forge.tree(x)).map((e) => e.name)).toEqual(['a.md', 'b.md']);
+    expect((await forge.tree(x))[0]).toEqual({ name: 'a.md', type: 'blob', mode: '100644', sha: z });
+    await forgeError(() => forge.tree(y), 'too-large');
+    await forgeError(() => forge.tree('main'), 'invalid');
+  });
+
+  it('ahead(): the commits a head has and the branch lacks, against the branch\'s own commit, or null', async () => {
+    const [x, y, z] = ['a', 'b', 'c'].map((c) => c.repeat(40));
+    const forge = await forgeOn({
+      'GET /repos/owner/name/branches/main': { body: { name: 'main', commit: { id: z } } },
+      [`GET /repos/owner/name/compare/${z}...${x}`]: { body: { total_commits: 1, commits: [{ sha: x, parents: [{ sha: y }] }] } },
+      [`GET /repos/owner/name/compare/${z}...${y}`]: { body: { total_commits: 1, commits: [{ sha: y }] } },
+    });
+    expect(await forge.ahead('main', x)).toEqual({ tip: z, total: 1, commits: [{ sha: x, parents: [y] }] });
+    expect((await forge.ahead('main', y)).commits).toBe(null); // no parents said
+    expect(await forge.ahead('main', z)).toBe(null);
+    expect(await forge.ahead('gone', x)).toBe(null);
+  });
+
   it('refuses a file over the limit, by Content-Length or counted as it streams', async () => {
     const big = Buffer.alloc(100, 1);
     const forge = await forgeOn({

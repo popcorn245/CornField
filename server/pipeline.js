@@ -34,7 +34,7 @@ import { createHash } from 'node:crypto';
 import { ForgeError, MAX_BODY, MAX_TITLE, isMaintainer } from './forge.js';
 import { PROPOSAL_FILE } from './files.js';
 import { findPullProposal, folderOf, readPullProposal } from './proposal-pulls.js';
-import { latestReview, proposalHash } from './reviews.js';
+import { latestReview, proposalHash, reviewComments } from './reviews.js';
 import { defuse } from './defuse.js';
 import { applyEdits, slug as slugOf, validateProposal } from '../core/proposal.js';
 
@@ -247,7 +247,7 @@ export async function pullSpecs(forge, where, pull, files) {
     .map((f) => ({ path: f.path, slug: PROPOSAL_FILE.exec(f.path.slice(folder.length + 1))?.[1] }))
     .filter((f) => f.slug);
   if (!mine.length) return [];
-  const comments = await forge.comments(pull.number);
+  const comments = await reviewComments(forge, pull.number);
   const out = [];
   for (const f of mine) {
     const review = await latestReview(forge, pull.number, f.slug, comments);

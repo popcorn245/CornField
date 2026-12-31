@@ -4,6 +4,7 @@ cornfield shows a map of a repo's weak points, so a hosted cornfield shows nothi
 
 - **Signed out:** every route answers 401; a page you open is the sign-in page.
 - **Signed in, not a maintainer:** one page, "this is for the people who look after the project; ask a maintainer", and 403 for everything else.
+- **A spec approver** (named in the config, [`proposals.approvers`](config.md#spec-approvers)): the dashboard, to read it and to approve or send back specs; everything else answers 403.
 - **A maintainer:** the dashboard. On GitHub that is the repo's `admin` or `maintain` permission; on Forgejo, which has no maintain level, its admins (and its owner).
 
 The server enforces this on every route, the explorer's own files included; only the look of the sign-in pages (below), `/healthz` (`{ "ok": true }`, for health checks), the sign-in routes under `/auth/` and `POST /api/reviews` answer without a session. The last takes a **review token** instead, never a cookie ([below](#review-tokens), [proposals.md](proposals.md)). The forge is asked for your permission when you sign in and, for a maintainer, again once the session is 15 minutes old, so someone who loses maintainer rights loses the dashboard within 15 minutes. While the forge cannot be asked, the answer is 503, never a pass. Someone who is not a maintainer is asked again only when they sign in again: cornfield keeps no token of theirs, so if you were just made a maintainer, sign out and sign in.

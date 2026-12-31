@@ -129,6 +129,7 @@
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import { ForgeError, isMaintainer } from './forge.js';
+import { isApprover } from './approvers.js';
 import { createRequest, findRunId, fencedBlocks, formatRunComment, isRunId, newRunId, runAuthors, runBlocksOf, runIdFromBranch, validateAnswer, validateReport, validateRequest, CONTRACT_VERSION, EDIT_GRACE_MS, MAX_BLOCKS, MAX_BLOCK_CHARS, MAX_NOTE_CHARS, MAX_TEXT_CHARS, RUN_TAG } from '../core/agent-contract.js';
 import { handWrittenMode, ideaLabel, limitDefaults, quietAfterMs, runnerQuietAfterMs } from '../core/config.js';
 import { runnerPresence } from './runner-presence.js';
@@ -656,7 +657,10 @@ export function createRuns({ config, where, auth, hooks = null, now = Date.now, 
       const forge = await ctx.forge();
       const me = await forge.me();
       if (String(me.id) !== who.userId) throw new Refused(403, 'The forge says this sign-in is someone else now; sign in again.', 'forbidden');
-      if (!isMaintainer(await forge.permission(repo, me.login))) throw new Refused(403, `Only the repo's maintainers ask for agent runs; ${me.login} is not one now.`, 'forbidden');
+      // A spec approver's approval may start the run the config asks for on it (agents.on['spec.approved']) when `proposals.approvers.builds` is on; no other request is theirs
+      const permission = await forge.permission(repo, me.login);
+      const byApproval = ctx.trigger?.event === 'spec.approved' && config.approvers?.builds === true && isApprover(forge.approvers, me.login, permission, me.id);
+      if (!isMaintainer(permission) && !byApproval) throw new Refused(403, `Only the repo's maintainers ask for agent runs; ${me.login} is not one now.`, 'forbidden');
       if (requestedBy !== undefined && lower(requestedBy) !== lower(me.login)) throw new Refused(400, `"requestedBy" is who asks: ${me.login}. Leave it out; it is filled in.`, 'invalid');
       if (me.login !== who.login) { made = build(me.login); runId = made.runId; Object.assign(asked, { runId }); }
 

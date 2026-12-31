@@ -70,11 +70,14 @@ const toPull = (p) => ({
 const toCommit = (c) => ({ sha: String(c.sha ?? ''), message: typeof c.commit?.message === 'string' ? c.commit.message : '', date: c.commit?.committer?.date ?? c.commit?.author?.date ?? null });
 
 const FILE_STATUS = { added: 'added', copied: 'added', removed: 'removed', renamed: 'renamed', modified: 'modified', changed: 'modified', unchanged: 'modified' };
+/** Commits with their parents; null when the forge did not list them */
+const toAhead = (commits) => (Array.isArray(commits) && commits.every((c) => typeof c.sha === 'string' && Array.isArray(c.parents)) ? commits.map((c) => ({ sha: c.sha, parents: c.parents.map((p) => String(p.sha)) })) : null);
+const toEntry = (e) => ({ name: String(e.path), type: String(e.type), mode: String(e.mode), sha: String(e.sha) });
 /** @returns {import('./forge.js').PullFile} */
 const toFile = (f) => ({ path: f.filename, status: FILE_STATUS[f.status] || 'modified', previousPath: f.previous_filename ?? null, additions: f.additions ?? 0, deletions: f.deletions ?? 0 });
 
 /** @returns {import('./forge.js').Comment} */
-const toComment = (c) => ({ id: String(c.id), author: author(c.user), body: c.body ?? '', url: c.html_url, createdAt: c.created_at, updatedAt: c.updated_at });
+const toComment = (c) => ({ id: String(c.id), author: author(c.user), authorId: c.user?.id == null ? null : String(c.user.id), body: c.body ?? '', url: c.html_url, createdAt: c.created_at, updatedAt: c.updated_at });
 
 const RUN_CONCLUSION = { success: 'success', neutral: 'neutral', skipped: 'skipped', cancelled: 'cancelled', stale: 'cancelled', failure: 'failure', timed_out: 'failure', action_required: 'failure', startup_failure: 'failure' };
 /** @returns {import('./forge.js').CheckState} */
@@ -237,8 +240,8 @@ export function createGitHubForge(forge, { token = null, fetch, apiUrl, timeoutM
       return toIssue((await client.request('POST', `repos/${repo}/issues`, { body: { title, body, ...(labels.length ? { labels } : {}) }, what: `an issue in ${forge.repo}` })).body);
     },
 
-    async pullFiles(n) {
-      return (await client.list(`repos/${repo}/pulls/${n}/files?per_page=${PER_PAGE}`, { what: `the files of ${pullWhat(n)}` })).map(toFile);
+    async pullFiles(n, { whole = false } = {}) {
+      return (await client.list(`repos/${repo}/pulls/${n}/files?per_page=${PER_PAGE}`, { what: `the files of ${pullWhat(n)}`, whole })).map(toFile);
     },
 
     async compare(base, head) {
@@ -250,8 +253,8 @@ export function createGitHubForge(forge, { token = null, fetch, apiUrl, timeoutM
       return (await client.list(`repos/${repo}/pulls/${n}/commits?per_page=${PER_PAGE}`, { what: `the commits of ${pullWhat(n)}` })).map(toCommit);
     },
 
-    async comments(n, { since } = {}) {
-      return (await client.list(`repos/${repo}/issues/${n}/comments?per_page=${PER_PAGE}${since ? `&since=${enc(since)}` : ''}`, { what: `the comments on #${n} in ${forge.repo}` })).map(toComment);
+    async comments(n, { since, whole = false } = {}) {
+      return (await client.list(`repos/${repo}/issues/${n}/comments?per_page=${PER_PAGE}${since ? `&since=${enc(since)}` : ''}`, { what: `the comments on #${n} in ${forge.repo}`, whole })).map(toComment);
     },
 
     async comment(n, body) {
@@ -342,6 +345,17 @@ export function createGitHubForge(forge, { token = null, fetch, apiUrl, timeoutM
       // draft: true always. A draft makes no tag until someone publishes it on GitHub
       const { body: made } = await client.request('POST', `repos/${repo}/releases`, { body: { tag_name: tag, name, body, draft: true, prerelease: false }, what: `a release draft in ${forge.repo}` });
       return { id: String(made.id), url: made.html_url, draft: made.draft === true };
+    },
+
+    async ahead(base, sha) {
+      const { status, body } = await client.request('GET', `repos/${repo}/compare/${enc(base)}...${enc(sha)}`, { what: `the commits of ${sha.slice(0, 7)} that ${base} lacks`, allow: [404] });
+      return status === 404 ? null : { tip: body?.base_commit?.sha ?? null, total: body?.total_commits ?? null, commits: toAhead(body?.commits) };
+    },
+
+    async tree(sha) {
+      const { body } = await client.request('GET', `repos/${repo}/git/trees/${enc(sha)}`, { what: `the files at ${sha.slice(0, 7)}` });
+      if (!Array.isArray(body?.tree) || body.truncated !== false) throw new ForgeError(`GitHub did not list every file at ${sha.slice(0, 7)}.`, { code: 'too-large', forge: NAME });
+      return body.tree.map(toEntry);
     },
 
     async fileBytes(ref, path, { maxBytes = FILE_MAX_BYTES } = {}) {
