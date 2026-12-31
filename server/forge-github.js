@@ -344,6 +344,14 @@ export function createGitHubForge(forge, { token = null, fetch, apiUrl, timeoutM
       return { id: String(made.id), url: made.html_url, draft: made.draft === true };
     },
 
+    async folder(ref, path) {
+      const { status, body } = await client.request('GET', `repos/${repo}/contents/${segments(path)}?ref=${enc(ref)}`, { what: `${path} at ${ref}`, allow: [404] });
+      if (status === 404) return [];
+      if (!Array.isArray(body)) throw new ForgeError(`${path} is not a folder at ${ref}.`, { code: 'invalid', forge: NAME });
+      // A folder's listing says a link is a link; a submodule may come as a `file` with the address of its repo
+      return body.map((e) => ({ path: String(e.path), plain: e.type === 'file' && !e.submodule_git_url }));
+    },
+
     async fileBytes(ref, path, { maxBytes = FILE_MAX_BYTES } = {}) {
       const { status, body, headers } = await client.request('GET', `repos/${repo}/contents/${segments(path)}?ref=${enc(ref)}`, {
         what: `${path} at ${ref}`, bytes: true, maxBytes, accept: 'application/vnd.github.raw+json', allow: [404],

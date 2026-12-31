@@ -196,7 +196,7 @@ const KEYS = Object.keys(DEFAULTS);
 /** The keys of `proposals` when it is an object: the folder, and whether an approval also lands the spec PR (opt-in, off unless true) */
 export const PROPOSALS_KEYS = Object.freeze(['dir', 'approveLands', 'approvers']);
 /** The keys of `proposals.approvers`: who besides the maintainers may approve specs, and the only folders a spec they approve may touch */
-export const APPROVERS_KEYS = Object.freeze(['logins', 'paths']);
+export const APPROVERS_KEYS = Object.freeze(['logins', 'paths', 'builds']);
 /** The keys of `words` (spec 0013): only where the glossary is */
 export const WORDS_KEYS = Object.freeze(['glossary']);
 /** The keys of `worktrees` when it is an object: the folder, and how many days without a change leave a worktree out of the list (default: none is left out) */
@@ -435,9 +435,10 @@ export function configProblems(c) {
       if (c.proposals.approveLands !== undefined && typeof c.proposals.approveLands !== 'boolean') out.push('proposals.approveLands is true or false: whether approving a spec also lands its pull request once every check is green.');
       const who = c.proposals.approvers;
       if (who !== undefined) {
-        if (!isObject(who)) out.push('proposals.approvers is { logins, paths }: who besides the maintainers may approve specs, and the folders such a spec may touch.');
+        if (!isObject(who)) out.push('proposals.approvers is { logins, paths, builds? }: who besides the maintainers may approve specs, and the folders such a spec may touch.');
         else {
           for (const k of Object.keys(who)) if (!APPROVERS_KEYS.includes(k)) out.push(`proposals.approvers.${k}: the keys are ${APPROVERS_KEYS.join(', ')}.`);
+          if (who.builds !== undefined && typeof who.builds !== 'boolean') out.push('proposals.approvers.builds is true or false: whether an approval of theirs starts the run agents.on asks for.');
           if (!Array.isArray(who.logins) || !who.logins.length || who.logins.length > 50 || !who.logins.every((l) => typeof l === 'string' && /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,98})$/.test(l))) out.push('proposals.approvers.logins is a list of 1 to 50 forge logins.');
           if (!Array.isArray(who.paths) || !who.paths.length || !who.paths.every((p) => inRepo(p) && /^[A-Za-z0-9_][\w.-]*(?:\/[\w.-]+)*\/?$/.test(p) && !p.split('/').includes('.'))) out.push('proposals.approvers.paths is a list of folders inside the repo, written relative to it, like "docs/specs": a pull request that touches anything else is a maintainer\'s to approve.');
         }
@@ -652,7 +653,7 @@ export async function loadConfig(root, { env = process.env, file } = {}) {
   // `proposals` is the folder to everything downstream, whichever way the file wrote it; the options are read from `approveLands`
   config.approveLands = isObject(raw.proposals) && raw.proposals.approveLands === true;
   // Who besides the maintainers approves specs (server/approvers.js); null: nobody
-  config.approvers = isObject(raw.proposals) && raw.proposals.approvers ? { logins: [...raw.proposals.approvers.logins], paths: [...raw.proposals.approvers.paths] } : null;
+  config.approvers = isObject(raw.proposals) && raw.proposals.approvers ? { logins: [...raw.proposals.approvers.logins], paths: [...raw.proposals.approvers.paths], builds: raw.proposals.approvers.builds === true } : null;
   config.proposals = (isObject(raw.proposals) ? raw.proposals.dir : raw.proposals) ?? DEFAULTS.proposals;
   // `worktrees` is the folder to everything downstream (null: no worktrees are looked at); the age limit is read from `worktreeMaxAgeDays`
   config.worktreeMaxAgeDays = isObject(raw.worktrees) && raw.worktrees.maxAgeDays !== undefined ? raw.worktrees.maxAgeDays : null;

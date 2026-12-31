@@ -240,7 +240,7 @@ export function createLander({ config, where, auth, hooks = null, now = Date.now
       let by = { forge, login: me.login };
       if (!isMaintainer(permission)) {
         if (!isApprover(forge.approvers, me.login, permission)) return leftOpen(job, `${oneLine(me.login, NAME_MAX)} is not a maintainer of the repo now`, forge);
-        const outside = await outsideFiles(forge, config.approvers?.paths ?? [], job.pull);
+        const outside = await outsideFiles(forge, config.approvers?.paths ?? [], job.pull, job.sha);
         if (outside.length) return leftOpen(job, `it also changes ${oneLine(outsideWords(outside), 200)}, so a maintainer lands it`, forge);
         const found = await findMaintainerForge({ auth, repo, now });
         if (!found) return log(`#${job.pull} waits`, 'no maintainer is signed in to land what a spec approver approved');
@@ -275,6 +275,14 @@ export function createLander({ config, where, auth, hooks = null, now = Date.now
       if (job.timer !== null) timer.clearTimeout(job.timer);
       jobs.delete(job.pull);
       await setState(job, 'landed');
+      if (by.login !== me.login) {
+        // The forge shows the maintainer as who merged: the pull request says whose decision it was
+        try {
+          await postNote(forge, job.pull, `Landed on the approval of ${oneLine(me.login, NAME_MAX)}, a spec approver. It was merged with the sign-in of ${oneLine(by.login, NAME_MAX)}, who did not approve it.`);
+        } catch (err) {
+          log(`the note on #${job.pull} could not be posted`, err);
+        }
+      }
       try {
         await auth.record({ login: me.login, action: 'merge', target: targetOf(job.pull), request: { action: 'merge', number: job.pull, sha: job.sha, method, via: 'approval', slug: job.slug, ...(by.login !== me.login ? { landedAs: by.login } : {}) }, status: 200, answer: { ok: true, merged: true, number: job.pull, sha: landed.sha, head: job.sha, method } });
       } catch (err) {

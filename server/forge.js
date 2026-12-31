@@ -29,6 +29,7 @@
  *   runs({ limit })                   the latest workflow (Actions) runs, newest first: what the deploys on the map are read from
  *   branches()                        the branches
  *   file(ref, path)                   a file's text at a ref, or null when it is not there
+ *   folder(ref, path)                what a folder holds at a ref: { path, plain }, `plain` false for a link, a submodule or a folder; [] when it is not there
  *   fileBytes(ref, path, { maxBytes })  the same file's bytes (a picture), or null; a longer file (default 5 MB) is a 'too-large' error
  *   defaultBranch()                   the name of the repo's default branch (where releases are cut from)
  *   tags()                            the tags, as the forge lists them
@@ -107,6 +108,7 @@
  *   runs(query?: RunQuery): Promise<Run[]>,
  *   branches(): Promise<Branch[]>,
  *   file(ref: string, path: string): Promise<string | null>,
+ *   folder(ref: string, path: string): Promise<{ path: string, plain: boolean }[]>,
  *   fileBytes(ref: string, path: string, opts?: { maxBytes?: number }): Promise<Buffer | null>,
  *   defaultBranch(): Promise<string>,
  *   tags(): Promise<Tag[]>,
@@ -133,7 +135,7 @@ import { ForgeError, FILE_MAX_BYTES } from './forge-http.js';
 export { ForgeError, rateLimitWords } from './forge-http.js';
 
 /** The calls of the interface (spec 0001 section 3, with `pull(n)`), and `rateLimit()`: what the last answer said is left */
-export const FORGE_METHODS = Object.freeze(['me', 'permission', 'issues', 'searchIssues', 'pulls', 'changed', 'pull', 'issue', 'pullFiles', 'pullCommits', 'comments', 'comment', 'editComment', 'checks', 'rerun', 'merge', 'catchUp', 'sameChange', 'runs', 'branches', 'file', 'fileBytes', 'defaultBranch', 'tags', 'tag', 'createReleaseDraft', 'createBranch', 'createFile', 'createPull', 'createIssue', 'rateLimit']);
+export const FORGE_METHODS = Object.freeze(['me', 'permission', 'issues', 'searchIssues', 'pulls', 'changed', 'pull', 'issue', 'pullFiles', 'pullCommits', 'comments', 'comment', 'editComment', 'checks', 'rerun', 'merge', 'catchUp', 'sameChange', 'runs', 'branches', 'file', 'fileBytes', 'folder', 'defaultBranch', 'tags', 'tag', 'createReleaseDraft', 'createBranch', 'createFile', 'createPull', 'createIssue', 'rateLimit']);
 export const PERMISSIONS = Object.freeze(['admin', 'maintain', 'write', 'triage', 'read', 'none']);
 /** A check that has finished and does not stand in the way: success, or one the forge says does not count */
 export const GREEN_STATES = Object.freeze(['success', 'neutral', 'skipped']);
@@ -382,6 +384,10 @@ export function wrap(a, forge) {
     file: async (ref, path) => {
       inRepo(ref, path);
       return a.file(ref, path);
+    },
+    folder: async (ref, path) => {
+      inRepo(ref, path);
+      return a.folder(ref, path);
     },
     fileBytes: async (ref, path, { maxBytes = FILE_MAX_BYTES } = {}) => {
       inRepo(ref, path);

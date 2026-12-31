@@ -224,9 +224,9 @@ describe('the proposals key', () => {
 
   it('may name spec approvers, { logins, paths }: both are needed, and the folders stay inside the repo', async () => {
     const on = await loadConfig(repo("export default { proposals: { approvers: { logins: ['sam'], paths: ['docs/specs', 'docs/ui/'] } } };"), { env: {} });
-    expect(on.approvers).toEqual({ logins: ['sam'], paths: ['docs/specs', 'docs/ui/'] });
+    expect(on.approvers).toEqual({ logins: ['sam'], paths: ['docs/specs', 'docs/ui/'], builds: false });
     expect((await loadConfig(repo(), { env: {} })).approvers).toBe(null);
-    for (const bad of [[], 'sam', null, {}, { logins: ['sam'] }, { logins: [], paths: ['docs'] }, { logins: ['a b'], paths: ['docs'] }, { logins: ['sam'], paths: [] }, { logins: ['sam'], paths: ['.'] }, { logins: ['sam'], paths: ['./'] }, { logins: ['sam'], paths: ['../x'] }, { logins: ['sam'], paths: ['/'] }, { logins: ['sam'], paths: ['docs/./x'] }, { logins: ['sam'], paths: ['docs'], admin: true }]) {
+    for (const bad of [[], 'sam', null, {}, { logins: ['sam'] }, { logins: [], paths: ['docs'] }, { logins: ['a b'], paths: ['docs'] }, { logins: ['sam'], paths: [] }, { logins: ['sam'], paths: ['.'] }, { logins: ['sam'], paths: ['./'] }, { logins: ['sam'], paths: ['../x'] }, { logins: ['sam'], paths: ['/'] }, { logins: ['sam'], paths: ['docs/./x'] }, { logins: ['sam'], paths: ['docs'], admin: true }, { logins: ['sam'], paths: ['docs'], builds: 'yes' }]) {
       expect(configProblems({ proposals: { approvers: bad } }).join(), JSON.stringify(bad)).toContain('proposals.approvers');
     }
   });

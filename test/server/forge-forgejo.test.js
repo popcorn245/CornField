@@ -311,6 +311,18 @@ describe('the Forgejo adapter', () => {
     expect(await forge.file('main', 'docs')).toBeNull();
   });
 
+  it('folder(): plain files apart from links, submodules and folders; [] when it is not there', async () => {
+    const at = (type, name, more = {}) => ({ type, path: `docs/${name}`, name, ...more });
+    const forge = await forgeOn({
+      'GET /repos/owner/name/contents/docs?ref=main': { body: [at('file', 'a.md', { submodule_git_url: null }), at('symlink', 'link.md'), at('submodule', 'sub'), at('file', 'sub2', { submodule_git_url: 'https://example.test/x.git' }), at('dir', 'more')] },
+      'GET /repos/owner/name/contents/a.md?ref=main': { body: { type: 'file', path: 'a.md' } },
+    });
+    expect(await forge.folder('main', 'docs')).toEqual([['a.md', true], ['link.md', false], ['sub', false], ['sub2', false], ['more', false]].map(([n, plain]) => ({ path: `docs/${n}`, plain })));
+    expect(await forge.folder('main', 'none')).toEqual([]);
+    await forgeError(() => forge.folder('main', 'a.md'), 'invalid');
+    await forgeError(() => forge.folder('main', '../out'), 'invalid');
+  });
+
   it('refuses a file over the limit, by Content-Length or counted as it streams', async () => {
     const big = Buffer.alloc(100, 1);
     const forge = await forgeOn({

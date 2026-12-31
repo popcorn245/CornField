@@ -103,6 +103,7 @@ describe('spec approvers', () => {
       return { status: 201, body: c };
     }
     if (method === 'GET' && p === `/contents/${PATH}`) return { headers: { 'content-type': 'application/vnd.github.raw; charset=utf-8' }, body: TEXT };
+    if (method === 'GET' && p.startsWith('/contents/') && url.searchParams.get('ref') === HEAD) return { body: [{ filename: PATH }, ...world.files].map((f) => f.filename).filter((f) => f.slice(0, f.lastIndexOf('/')) === p.slice('/contents/'.length)).map((f) => ({ path: f, type: world.links.includes(f) ? 'symlink' : 'file' })) };
     if (method === 'GET' && /\/check-runs$/.test(p)) return { body: { check_runs: world.checks } };
     if (method === 'GET' && /^\/commits\/[0-9a-f]+\/status$/.test(p)) return { body: { statuses: [] } };
     if (method === 'GET') return { body: [] };
@@ -126,6 +127,8 @@ describe('spec approvers', () => {
     const d = new DatabaseSync(path.join(data, 'cornfield.db'), { readOnly: true });
     try { return d.prepare(sql).all(); } finally { d.close(); }
   };
+  /** A landing of the approver's is over once its note is on the pull request; a test that ends before that would leave it to the next one's world */
+  const noted = () => until('the note', () => world.comments.some((c) => /^Landed on the approval of approver-five/.test(c.body)));
   const fire = () => { for (const t of timers.filter((x) => !x.done)) { t.done = true; t.fn(); } };
   const open = async () => {
     const server = createCornfieldServer(config, { env: ENV, now: () => clock, landTimer: { setTimeout: (fn) => { const t = { fn, done: false }; timers.push(t); return t; }, clearTimeout: (t) => { if (t) t.done = true; } } });
@@ -144,11 +147,11 @@ describe('spec approvers', () => {
     world = {
       pull: { number: 40, title: 'Meals spec', state: 'open', draft: false, user: { login: 'agent-four', html_url: 'https://github.example.com/agent-four' }, labels: [], head: { ref: 'spec/meals', sha: HEAD }, base: { ref: 'main', sha: 'b'.repeat(40) }, html_url: 'https://github.example.com/owner/name/pull/40', body: '', created_at: '2026-11-01T09:00:00Z', updated_at: '2026-11-01T09:00:00Z', merged_at: null },
       files: [{ filename: 'docs/specs/0040-meals.md', status: 'added' }, { filename: 'docs/ui/0040-meals.html', status: 'added' }],
-      comments: [], merges: [], checks: [{ id: 1, name: 'test', status: 'completed', conclusion: 'success' }],
+      links: [], comments: [], merges: [], checks: [{ id: 1, name: 'test', status: 'completed', conclusion: 'success' }],
     };
     data = fs.mkdtempSync(path.join(os.tmpdir(), 'cornfield-approvers-'));
     config = await loadConfig(SAMPLE, { env: { CORNFIELD_DATA: data } });
-    Object.assign(config, { forge: { type: 'github', url: fake.url, repo: 'owner/name' }, publicUrl: 'http://127.0.0.1:3350', approveLands: true, approvers: { logins: ['Approver-Five'], paths: ['docs/specs', 'docs/ui'] }, proxy: { '/api/': `http://127.0.0.1:${proxied.port}` } });
+    Object.assign(config, { forge: { type: 'github', url: fake.url, repo: 'owner/name' }, publicUrl: 'http://127.0.0.1:3350', approveLands: true, approvers: { logins: ['Approver-Five'], paths: ['docs/specs', 'docs/ui'], builds: true }, proxy: { '/api/': `http://127.0.0.1:${proxied.port}` } });
     config.agents = { ...config.agents, transport: 'pull', on: { 'spec.approved': { kind: 'code' } } };
     await open();
   });
@@ -170,6 +173,9 @@ describe('spec approvers', () => {
     const row = query("SELECT * FROM actions WHERE action = 'merge'")[0];
     expect(row.login).toBe('approver-five');
     expect(JSON.parse(String(row.request))).toMatchObject({ via: 'approval', landedAs: 'maintainer-one' });
+    // The pull request says whose decision it was
+    await noted();
+    expect(world.comments.at(-1).user.login).toBe('approver-five');
   });
 
   it.each([
@@ -189,6 +195,27 @@ describe('spec approvers', () => {
     expect(world.merges).toEqual([]);
     expect((await approve(maint)).status).toBe(200);
     await until('the merge', () => world.merges.length === 1);
+  });
+
+  it('with `builds` off the approval lands the spec and starts no run; a maintainer\'s still does', async () => {
+    config.approvers.builds = false;
+    await signIn('maint');
+    const friend = await signIn('friend');
+    expect((await approve(friend)).status).toBe(200);
+    await until('the merge', () => world.merges.length === 1);
+    await until('the skipped trigger', () => query("SELECT * FROM actions WHERE login = 'approver-five'").some((r) => /forbidden/.test(String(r.answer))));
+    expect(query('SELECT * FROM runs')).toEqual([]);
+    await noted();
+  });
+
+  it('a link inside the folders is a maintainer\'s to approve', async () => {
+    await signIn('maint');
+    const friend = await signIn('friend');
+    world.links = ['docs/ui/0040-meals.html'];
+    const res = await approve(friend);
+    expect(res.status).toBe(403);
+    expect(res.text).toContain('docs/ui/0040-meals.html');
+    expect(world.comments).toEqual([]);
   });
 
   it('a file outside the folders that shows up after the approval stops the landing', async () => {
@@ -218,6 +245,7 @@ describe('spec approvers', () => {
     await signIn('maint');
     fire();
     await until('the merge', () => world.merges.length === 1);
+    await noted();
   });
 
   it('nothing else is an approver\'s: no merge, no run, no token, no proxied path', async () => {
@@ -255,7 +283,12 @@ describe('the rules on their own', () => {
   });
   it('a pull request with no files is no spec', async () => {
     expect(await outsideFiles({ pullFiles: async () => [] }, ['docs/specs'], 1)).toHaveLength(1);
-    expect(await outsideFiles({ pullFiles: async () => [{ path: 'docs/specs/a.md', previousPath: null }] }, ['docs/specs/'], 1)).toEqual([]);
+    const one = { pullFiles: async () => [{ path: 'docs/specs/a.md', previousPath: null, status: 'added' }] };
+    expect(await outsideFiles({ ...one, folder: async (ref, dir) => (ref === 'abc' && dir === 'docs/specs' ? [{ path: 'docs/specs/a.md', plain: true }] : []) }, ['docs/specs/'], 1, 'abc')).toEqual([]);
+    for (const p of ['docs/specs/AGENTS.md', 'docs/specs/x/claude.md', 'docs/specs/.claude/settings.json', 'docs/specs/.hidden']) expect(await outsideFiles({ pullFiles: async () => [{ path: p, previousPath: null }] }, ['docs/specs'], 1, 'abc')).toEqual([p]);
+    // Gone from the folder, or a link there now: not a plain file, so not theirs
+    expect(await outsideFiles({ ...one, folder: async () => [] }, ['docs/specs'], 1, 'abc')).toEqual(['docs/specs/a.md']);
+    expect(await outsideFiles({ ...one, folder: async () => [{ path: 'docs/specs/a.md', plain: false }] }, ['docs/specs'], 1, 'abc')).toEqual(['docs/specs/a.md']);
   });
   it('the one write is a review', () => {
     expect(approverMay('PUT', '/proposals/0001-a/review')).toBe(true);

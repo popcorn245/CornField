@@ -7,7 +7,7 @@
  * plain words, the checks it can and cannot re-run, a folder at a path. Every request goes to a fake forge on
  * loopback; no token is real and nothing leaves the machine.
  */
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterAll, afterEach } from 'vitest';
 // @ts-expect-error plain JS module, no declarations
 import { createForge, isMaintainer, isGreen, notGreenWords, canRerun, wrap, FORGE_METHODS } from '../../server/forge.js';
 // @ts-expect-error plain JS module, no declarations
@@ -354,6 +354,20 @@ describe('what the adapters share', () => {
     expect(pulled).toBeLessThan(10); // cut off a little past 25 bytes, not read to the end of a stream that has none
     const fits = createClient({ forge: 'GitHub', apiUrl: 'https://api.github.com', fetch: async () => new Response(new Uint8Array(25)) });
     expect((await fits.request('GET', 'x', { bytes: true, maxBytes: 25 })).body.length).toBe(25);
+  });
+
+  const opened = [];
+  afterAll(async () => { for (const f of opened) await f.close(); });
+  it('folder(): plain files apart from links, submodules and folders; [] when it is not there', async () => {
+    const at = (type, name, more = {}) => ({ type, path: `docs/${name}`, name, ...more });
+    const forge = await (async () => { const fake = await fakeForge({
+      'GET /repos/owner/name/contents/docs?ref=main': { body: [at('file', 'a.md', { submodule_git_url: null }), at('symlink', 'link.md'), at('submodule', 'sub'), at('file', 'sub2', { submodule_git_url: 'https://example.test/x.git' }), at('dir', 'more')] },
+      'GET /repos/owner/name/contents/a.md?ref=main': { body: { type: 'file', path: 'a.md' } },
+    }); opened.push(fake); return createForge({ type: 'github', url: 'https://github.com', repo: 'owner/name' }, { token: TOKEN, apiUrl: fake.url }); })();
+    expect(await forge.folder('main', 'docs')).toEqual([['a.md', true], ['link.md', false], ['sub', false], ['sub2', false], ['more', false]].map(([n, plain]) => ({ path: `docs/${n}`, plain })));
+    expect(await forge.folder('main', 'none')).toEqual([]);
+    await forgeError(() => forge.folder('main', 'a.md'), 'invalid');
+    await forgeError(() => forge.folder('main', '../out'), 'invalid');
   });
 
   it('fileBytes takes the limit from its options, 5 MB when none, and passes it down', async () => {

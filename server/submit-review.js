@@ -134,7 +134,7 @@ export async function submitReview(ctx, { pull, slug, review, sha256 = null, hea
     let checkedReview = checked.value;
     // A spec approver approves specs only: a pull request that also touches anything else is a maintainer's (server/approvers.js)
     if (!maintains && checkedReview.verdict === 'approved') {
-      const outside = await outsideFiles(forge, ctx.approverPaths ?? [], pull);
+      const outside = await outsideFiles(forge, ctx.approverPaths ?? [], pull, entry.sha);
       if (outside.length) throw new Refused(403, `Pull request #${pull} also changes ${outsideWords(outside)}, so a maintainer approves it.`, 'forbidden');
     }
     if (checkedReview.verdict === 'approved') {
