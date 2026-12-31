@@ -6,8 +6,8 @@
  * Everything else stays a maintainer's: landing a pull request by hand, re-running checks, asking for agent runs, tokens, settings.
  *
  * What keeps an approval from ever shipping code: an approver approves only a pull request into the default branch in which every changed file
- * is a document inside `proposals.approvers.paths`. What changed is worked out from two fixed commits, the one that is approved and the one where
- * it left the default branch, never from the forge's list of the pull request. It is checked when they press Approve, whenever the approval
+ * is a document inside `proposals.approvers.paths`. What changed is read from the commits it brings,
+ * each against its parent, never from the forge's list of the pull request. It is checked when they press Approve, whenever the approval
  * is counted, and once more just before the pull request lands (`proposals.approveLands`), which is done with the sign-in of a maintainer.
  *
  * Who an approver is comes from the config the server started with, never from a pull request, a cookie or the page.
@@ -47,43 +47,80 @@ const trimmed = (paths) => paths.map((dir) => dir.replace(/\/+$/, ''));
 /** Whether a file is a document inside one of the folders, and no agent's instructions */
 const theirs = (file, folders) => folders.some((dir) => file.startsWith(`${dir}/`)) && !INSTRUCTIONS.test(file) && APPROVER_FILES.some((ext) => file.toLowerCase().endsWith(ext));
 
+/** The most commits such a pull request may bring, and the most folders cornfield opens to look at them */
+export const MAX_APPROVER_COMMITS = 50;
+export const MAX_APPROVER_TREES = 400;
+
+const cannot = (why) => new ForgeError(why, { code: 'invalid' });
+
+/** Reads folders by sha, each once, up to the most; every name in one is there once and is a plain name */
+function treeReader(forge) {
+  const read = new Map();
+  return (sha) => {
+    if (!sha) return Promise.resolve(new Map());
+    if (!read.has(sha)) {
+      if (read.size >= MAX_APPROVER_TREES) throw cannot('There are too many folders to look at.');
+      read.set(sha, forge.tree(sha).then((entries) => {
+        const byName = new Map(entries.map((e) => [e.name, e]));
+        if (byName.size !== entries.length || entries.some((e) => e.name === '' || e.name.includes('/'))) throw cannot('A folder names something twice, or not plainly.');
+        return byName;
+      }));
+    }
+    return read.get(sha);
+  };
+}
+
 /**
- * What differs between two commits, folder by folder: a folder with the same sha is the same and is not opened, and one that no approver's
+ * What differs between two commits, folder by folder, added to `out`: a folder with the same sha is the same and is not opened, and one that no approver's
  * file can lie in is named, not opened.
- * @param {import('./forge.js').Forge} forge
+ * @param {(sha: string | null) => Promise<Map<string, { type: string, mode: string, sha: string }>>} tree
  * @param {readonly string[]} folders
  * @param {string} from
  * @param {string} to
- * @returns {Promise<{ outside: string[], count: number }>} `outside`: what an approver may not approve; `count`: how many files changed (counted no further than one past the most)
+ * @param {{ outside: Set<string>, touched: Set<string> }} out `outside`: what an approver may not approve; `touched`: every file that changed (no further than a little past the most)
  */
-async function changesBetween(forge, folders, from, to) {
-  const out = { outside: /** @type {string[]} */ ([]), count: 0 };
+async function changesBetween(tree, folders, from, to, out) {
   const open = async (prefix, a, b) => {
-    const [was, is] = await Promise.all([a, b].map(async (sha) => new Map((sha ? await forge.tree(sha) : []).map((e) => [e.name, e]))));
+    const [was, is] = [await tree(a), await tree(b)];
     for (const name of new Set([...was.keys(), ...is.keys()])) {
-      if (out.count > MAX_APPROVER_FILES) return;
+      if (out.touched.size > MAX_APPROVER_FILES) return;
       const [x, y] = [was.get(name), is.get(name)];
-      if (x && y && x.sha === y.sha && x.mode === y.mode) continue;
+      if (x && y && x.sha === y.sha && x.mode === y.mode && x.type === y.type) continue;
       const file = `${prefix}${name}`;
       const [dirX, dirY] = [x?.type === 'tree', y?.type === 'tree'];
       if (dirX || dirY) {
         if (folders.some((dir) => `${dir}/`.startsWith(`${file}/`) || file.startsWith(`${dir}/`))) await open(`${file}/`, dirX ? x.sha : null, dirY ? y.sha : null);
-        else { out.count++; out.outside.push(`${file}/`); }
+        else out.outside.add(`${file}/`);
       }
       if ((x && !dirX) || (y && !dirY)) {
-        out.count++;
-        if (!theirs(file, folders) || (y && !dirY && (y.type !== 'blob' || y.mode !== PLAIN))) out.outside.push(file);
+        out.touched.add(file);
+        if (!theirs(file, folders) || (y && !dirY && (y.type !== 'blob' || y.mode !== PLAIN))) out.outside.add(file);
       }
     }
   };
   await open('', from, to);
-  return out;
+}
+
+/** The first of `files` that was there at `from` (itself, or a folder it lies in) and is not at `tip`, or null */
+async function goneSince(tree, files, from, tip) {
+  if (from === tip) return null;
+  for (const file of files) {
+    let [a, b] = [/** @type {string | null} */ (from), /** @type {string | null} */ (tip)];
+    for (const name of file.split('/')) {
+      const [x, y] = [(await tree(a)).get(name), (await tree(b)).get(name)];
+      if (!x) break;
+      if (!y || y.type !== x.type) return file;
+      if (x.type !== 'tree') break;
+      [a, b] = [x.sha, y.sha];
+    }
+  }
+  return null;
 }
 
 /**
  * Why pull request `n` is not a spec approver's to approve at the commit `sha`, as the end of "Pull request #n …", or null when it is:
- * it goes into the default branch and changes only documents inside their folders. What cannot be worked out for certain is a reason too.
- * The caller merges only `sha`, so what is checked here is what lands.
+ * it goes into the default branch, and each commit it brings changes only documents inside their folders. What cannot be worked out for certain is
+ * a reason too. The caller merges only `sha`, so what is checked here is what lands, whichever way the repo merges.
  * @param {import('./forge.js').Forge} forge
  * @param {number} n
  * @param {string} sha the head that is approved, or merged
@@ -94,24 +131,43 @@ export async function approverProblem(forge, n, sha, read) {
   const folders = trimmed(forge.approverRules?.paths ?? []);
   const [pull, main] = await Promise.all([read ?? forge.pull(n), forge.defaultBranch()]);
   if (pull.base.ref !== main) return `goes into ${pull.base.ref}, not ${main}`;
-  let changed;
+  const out = { outside: /** @type {Set<string>} */ (new Set()), touched: /** @type {Set<string>} */ (new Set()) };
   if (pull.mergedAt) {
     // Landed already, so nothing moves any more and the default branch holds it: the forge's own list says what it was
-    const files = await forge.pullFiles(n);
-    changed = { count: files.length, outside: files.flatMap((f) => [f.path, f.previousPath]).filter((p) => typeof p === 'string' && p !== '' && !theirs(p, folders)) };
-  } else {
-    let from;
-    try {
-      from = await forge.mergeBase(main, sha);
-      changed = from ? await changesBetween(forge, folders, from, sha) : null;
-    } catch (err) {
-      if (!(err instanceof ForgeError) || !['not-found', 'too-large'].includes(err.code)) throw err;
-    }
-    if (!changed) return `cannot be compared with ${main} for certain`;
+    for (const f of await forge.pullFiles(n, { whole: true })) for (const p of [f.path, f.previousPath]) if (typeof p === 'string' && p !== '') { out.touched.add(p); if (!theirs(p, folders)) out.outside.add(p); }
+    return verdictOf(out);
   }
-  if (changed.count > MAX_APPROVER_FILES) return `changes more than ${MAX_APPROVER_FILES} files`;
-  if (changed.outside.length) return `also changes ${outsideWords([...new Set(changed.outside)])}`;
-  return changed.count ? null : 'changes no files';
+  const unsure = `cannot be compared with ${main} for certain`;
+  try {
+    const ahead = await forge.ahead(main, sha);
+    if (!ahead?.tip || !ahead.commits || typeof ahead.total !== 'number') return unsure;
+    if (ahead.total > MAX_APPROVER_COMMITS) return `brings more than ${MAX_APPROVER_COMMITS} commits`;
+    if (ahead.commits.length !== ahead.total) return unsure;
+    if (ahead.commits.some((c) => c.parents.length > 1)) return `holds a merge commit (rebase it onto ${main} instead)`;
+    // One line of commits, from the head down to one the default branch has
+    const parentOf = new Map(ahead.commits.map((c) => [c.sha, c.parents[0]]));
+    const line = [];
+    let at = sha;
+    while (parentOf.has(at) && line.length < ahead.total) { line.push(at); at = /** @type {string} */ (parentOf.get(at)); }
+    if (!at || parentOf.has(at) || line.length !== ahead.total) return unsure;
+    const tree = treeReader(forge);
+    for (const commit of line.reverse()) {
+      await changesBetween(tree, folders, /** @type {string} */ (parentOf.get(commit)), commit, out);
+      if (out.outside.size || out.touched.size > MAX_APPROVER_FILES) return verdictOf(out);
+    }
+    const gone = await goneSince(tree, out.touched, at, ahead.tip);
+    if (gone) return `changes ${gone}, which ${main} has moved or removed since`;
+  } catch (err) {
+    if (!(err instanceof ForgeError) || !['not-found', 'too-large', 'invalid'].includes(err.code)) throw err;
+    return unsure;
+  }
+  return verdictOf(out);
+}
+
+function verdictOf({ outside, touched }) {
+  if (touched.size > MAX_APPROVER_FILES) return `changes more than ${MAX_APPROVER_FILES} files`;
+  if (outside.size) return `also changes ${outsideWords([...outside])}`;
+  return touched.size ? null : 'changes no files';
 }
 
 /** The words for the files that are a maintainer's: the first few, and how many more */

@@ -25,7 +25,7 @@ import { createCornfieldServer } from '../../server/server.js';
 // @ts-expect-error plain JS module, no declarations
 import { loadConfig } from '../../core/config.js';
 // @ts-expect-error plain JS module, no declarations
-import { MAX_APPROVER_FILES, approverMay, approverProblem, isApprover } from '../../server/approvers.js';
+import { MAX_APPROVER_COMMITS, MAX_APPROVER_FILES, MAX_APPROVER_TREES, approverMay, approverProblem, isApprover } from '../../server/approvers.js';
 // @ts-expect-error plain JS module, no declarations
 import { reviewComment, proposalHash } from '../../server/reviews.js';
 // @ts-expect-error plain JS module, no declarations
@@ -128,7 +128,7 @@ describe('spec approvers', () => {
     if (method === 'GET' && p === '/pulls') return { body: world.pull.state === 'open' ? [world.pull] : [] };
     if (method === 'GET' && p === '/pulls/40/files') return { body: [{ filename: PATH, status: 'added' }] };
     // What the pull request holds is read from its commit, wherever its own list of files stands
-    if (method === 'GET' && p.startsWith('/compare/')) return { body: { merge_base_commit: { sha: BASE } } };
+    if (method === 'GET' && p.startsWith('/compare/')) { const commits = world.commits ?? [[p.split('...')[1], BASE]]; return { body: { base_commit: { sha: world.main }, total_commits: world.total ?? commits.length, commits: commits.map(([sha, ...parents]) => ({ sha, parents: parents.map((s) => ({ sha: s })) })) } }; }
     const tree = /^\/git\/trees\/([0-9a-f]+)$/.exec(p);
     if (method === 'GET' && tree) return git.trees.has(tree[1]) ? { body: { sha: tree[1], tree: git.trees.get(tree[1]), truncated: world.cut === true } } : { status: 404, body: { message: 'Not Found' } };
     if (method === 'GET' && p === '/issues/40/comments') return { body: world.comments };
@@ -189,7 +189,7 @@ describe('spec approvers', () => {
     timers = [];
     world = {
       pull: { number: 40, title: 'Meals spec', state: 'open', draft: false, user: { login: 'agent-four', html_url: 'https://github.example.com/agent-four' }, labels: [], head: { ref: 'spec/meals', sha: HEAD }, base: { ref: 'main', sha: 'b'.repeat(40) }, html_url: 'https://github.example.com/owner/name/pull/40', body: '', created_at: '2026-11-01T09:00:00Z', updated_at: '2026-11-01T09:00:00Z', merged_at: null },
-      comments: [], merges: [], checks: [{ id: 1, name: 'test', status: 'completed', conclusion: 'success' }],
+      main: BASE, comments: [], merges: [], checks: [{ id: 1, name: 'test', status: 'completed', conclusion: 'success' }],
     };
     told = [];
     git = gitTrees();
@@ -265,6 +265,50 @@ describe('spec approvers', () => {
     expect(res.status).toBe(403);
     expect(res.text).toContain('goes into release, not main');
     expect(world.comments).toEqual([]);
+  });
+
+  it.each([
+    ['a merge commit', { commits: [[HEAD, NEXT, BASE], [NEXT, BASE]] }, 'holds a merge commit'],
+    ['a commit in the middle that changes a file outside, undone by the next', { commits: [[HEAD, NEXT], [NEXT, BASE]], next: { 'apps/a/server.js': 'other()' } }, 'apps/'],
+    ['a commit in the middle that adds a file outside, taken out by the next', { commits: [[HEAD, NEXT], [NEXT, BASE]], next: { 'server.js': 'x' } }, 'server.js'],
+    ['too many commits', { commits: [[HEAD, BASE]], total: MAX_APPROVER_COMMITS + 1 }, 'more than 50 commits'],
+    ['commits the forge did not list', { commits: [[HEAD, BASE]], total: 2 }, 'for certain'],
+    ['commits that are not one line', { commits: [[HEAD, BASE], [NEXT, BASE]] }, 'for certain'],
+    ['no commit the default branch has below it', { commits: [[HEAD]] }, 'for certain'],
+    ['a file the default branch has moved since', { more: { 'docs/specs/0001-old.md': 'new words' }, main: { 'docs/specs/0001-old.md': null, 'apps/old.md': 'old' } }, 'moved or removed'],
+    ['a folder the default branch has removed since', { more: { 'docs/specs/0002-new.md': 'x' }, main: { 'docs/specs/0001-old.md': null } }, 'moved or removed'],
+  ])('a pull request with %s is a maintainer\'s to approve', async (_, { commits, total, next, more, main }, named) => {
+    await signIn('maint');
+    const friend = await signIn('friend');
+    Object.assign(world, { commits, total });
+    if (next) holds(next, NEXT);
+    if (more) holds(more);
+    if (main) { world.main = 'e'.repeat(40); git.commit(world.main, Object.fromEntries(Object.entries({ ...OLD, ...main }).filter(([, v]) => v !== null))); }
+    const res = await approve(friend);
+    expect(res.status, res.text).toBe(403);
+    expect(res.text).toContain(named);
+    expect(world.comments).toEqual([]);
+  });
+
+  it('several commits, each a document, are theirs, also behind a default branch that moved on elsewhere', async () => {
+    await signIn('maint');
+    const friend = await signIn('friend');
+    world.commits = [[HEAD, NEXT], [NEXT, BASE]];
+    holds({ 'docs/specs/0040-meals.md': 'a first draft' }, NEXT);
+    world.main = 'e'.repeat(40);
+    git.commit(world.main, { ...OLD, 'apps/a/server.js': 'newer()' });
+    expect((await approve(friend)).status).toBe(200);
+    await until('the merge', () => world.merges.length === 1);
+    await noted();
+  });
+
+  it('an approver\'s own edited comment hides no maintainer\'s approval', async () => {
+    const maint = await signIn('maint');
+    wait();
+    expect((await approve(maint)).status).toBe(200);
+    clock += 60_000;
+    world.comments.push({ ...byHand(), updated_at: new Date(clock + 600_000).toISOString() });
+    expect((await ask(maint, 'GET', REVIEW)).json).toMatchObject({ verdict: 'approved', by: 'maintainer-one' });
   });
 
   it('with `builds` off the approval lands the spec and starts no run; a maintainer\'s of the same head still does', async () => {
@@ -443,9 +487,16 @@ describe('the rules on their own', () => {
   });
   it('a pull request that changes nothing, or that cannot be compared, is not theirs; trouble at the forge is no answer', async () => {
     const pull = { base: { ref: 'main' }, mergedAt: null };
-    const forge = { approverRules: { paths: ['docs/specs/'] }, defaultBranch: async () => 'main', mergeBase: async () => 'a', tree: async () => [] };
+    const forge = { approverRules: { paths: ['docs/specs/'] }, defaultBranch: async () => 'main', ahead: async () => ({ tip: 'a', total: 1, commits: [{ sha: 'b', parents: ['a'] }] }), tree: async () => [] };
     expect(await approverProblem(forge, 1, 'b', pull)).toBe('changes no files');
-    expect(await approverProblem({ ...forge, mergeBase: async () => null }, 1, 'b', pull)).toMatch(/cannot be compared/);
+    expect(await approverProblem({ ...forge, ahead: async () => null }, 1, 'b', pull)).toMatch(/cannot be compared/);
+    // A folder that names something twice; one that never ends
+    const blob = (name, sha) => ({ name, type: 'blob', mode: '100644', sha });
+    expect(await approverProblem({ ...forge, tree: async (sha) => (sha === 'a' ? [blob('x', '1')] : [blob('x', '2'), blob('x', '1')]) }, 1, 'b', pull)).toMatch(/cannot be compared/);
+    let asked = 0;
+    const deep = async (sha) => { asked++; return [{ name: sha === 'a' || sha === 'b' ? 'docs' : asked < 5 ? 'specs' : 'more', type: 'tree', mode: '040000', sha: `${sha}+` }]; };
+    expect(await approverProblem({ ...forge, tree: deep }, 1, 'b', pull)).toMatch(/cannot be compared/);
+    expect(asked).toBe(MAX_APPROVER_TREES);
     const fails = (code) => ({ ...forge, tree: async () => { throw new ForgeError('no', { code }); } });
     expect(await approverProblem(fails('too-large'), 1, 'b', pull)).toMatch(/cannot be compared/);
     await expect(approverProblem(fails('unavailable'), 1, 'b', pull)).rejects.toThrow('no');

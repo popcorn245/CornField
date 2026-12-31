@@ -183,6 +183,9 @@ export function parseReviewBlocks(body) {
   return out;
 }
 
+/** The comments a decision about a review rests on: all of them where the config names spec approvers, since a maintainer's no must not be missed */
+export const reviewComments = (forge, n) => forge.comments(n, forge.approvers?.length ? { whole: true } : undefined);
+
 /** @typedef {Map<string, Promise<any>>} Asked what was asked of the forge during one read (who may do what, whether a PR is an approver's to approve), shared by the caller across several PRs and never kept longer */
 
 /** Whether a comment's author maintains the repo or is a spec approver now, or neither; asked once each */
@@ -234,15 +237,15 @@ export async function standingSendBack(forge, slug, head, comments, asked = new 
  * @returns {Promise<FoundReview | null>}
  */
 export async function latestReview(forge, n, slug, comments, asked = new Map()) {
-  const all = comments ?? (await forge.comments(n));
+  const all = comments ?? (await reviewComments(forge, n));
   for (let i = all.length - 1; i >= 0; i--) {
     const c = all[i];
     const found = blockOf(c, slug); // a deleted account's: nobody to ask about
     if (!found) continue;
     const kind = await kindOf(forge, c, asked);
     if (!kind) continue;
-    // A counted review someone may have rewritten: it does not stand, and an older one does not take its place
-    if (wasEdited(c)) return null;
+    // A counted review someone may have rewritten: it does not stand, and an older one does not take its place. A spec approver's is passed over: it hides no maintainer's
+    if (wasEdited(c)) { if (kind === 'approver') continue; return null; }
     if (kind === 'approver' && found.review.verdict === 'approved') {
       const key = `#${n}`;
       if (!asked.has(key)) asked.set(key, Promise.resolve(forge.pull(n)).then(async (pull) => ({ head: pull.head.sha, problem: await approverProblem(forge, n, pull.head.sha, pull) })));

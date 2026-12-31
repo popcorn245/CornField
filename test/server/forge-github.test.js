@@ -362,20 +362,22 @@ describe('what the adapters share', () => {
     const on = async (routes) => { const fake = await fakeForge(routes); opened.push(fake); return createForge({ type: 'github', url: 'https://github.com', repo: 'owner/name' }, { token: TOKEN, apiUrl: fake.url }); };
     const endless = (p) => ({ [`GET /repos/owner/name/${p}?per_page=100`]: { headers: { link: `<{origin}/repos/owner/name/${p}?per_page=100>; rel="next"` }, body: [] } });
     const forge = await on({ ...endless('pulls/7/files'), ...endless('issues/7/comments') });
-    await forgeError(() => forge.pullFiles(7), 'too-large');
-    await forgeError(() => forge.comments(7), 'too-large');
+    await forgeError(() => forge.pullFiles(7, { whole: true }), 'too-large');
+    await forgeError(() => forge.comments(7, { whole: true }), 'too-large');
+    expect(await forge.pullFiles(7)).toEqual([]);
+    expect(await forge.comments(7)).toEqual([]);
   });
 
-  it('mergeBase() and tree(): from the commit, and an error when the list is cut off', async () => {
+  it('ahead() and tree(): from the commits, and an error when the list is cut off', async () => {
     const on = async (routes) => { const fake = await fakeForge(routes); opened.push(fake); return createForge({ type: 'github', url: 'https://github.com', repo: 'owner/name' }, { token: TOKEN, apiUrl: fake.url }); };
     const [x, y, z] = ['a', 'b', 'c'].map((c) => c.repeat(40));
     const forge = await on({
-      [`GET /repos/owner/name/compare/main...${x}`]: { body: { merge_base_commit: { sha: y } } },
+      [`GET /repos/owner/name/compare/main...${x}`]: { body: { base_commit: { sha: z }, total_commits: 1, commits: [{ sha: x, parents: [{ sha: y }] }] } },
       [`GET /repos/owner/name/git/trees/${x}`]: { body: { truncated: false, tree: [{ path: 'a.md', type: 'blob', mode: '100644', sha: z, size: 3 }] } },
       [`GET /repos/owner/name/git/trees/${y}`]: { body: { truncated: true, tree: [] } },
     });
-    expect(await forge.mergeBase('main', x)).toBe(y);
-    expect(await forge.mergeBase('main', z)).toBe(null);
+    expect(await forge.ahead('main', x)).toEqual({ tip: z, total: 1, commits: [{ sha: x, parents: [y] }] });
+    expect(await forge.ahead('main', z)).toBe(null);
     expect(await forge.tree(x)).toEqual([{ name: 'a.md', type: 'blob', mode: '100644', sha: z }]);
     await forgeError(() => forge.tree(y), 'too-large');
     await forgeError(() => forge.tree('main'), 'invalid');

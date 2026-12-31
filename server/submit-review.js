@@ -45,7 +45,7 @@ import { approverProblem, isApprover } from './approvers.js';
 import { PROPOSAL_FILE } from './files.js';
 import { findPullProposal, forgeWords, forgetReviewState, readPullProposal } from './proposal-pulls.js';
 import { hashPullMockups } from './mockups.js';
-import { latestReview, postReview, proposalHash, standingSendBack, validateReview } from './reviews.js';
+import { latestReview, postReview, proposalHash, reviewComments, standingSendBack, validateReview } from './reviews.js';
 import { forgetDecision } from './decision.js';
 import { Refused, countAttempt, throttle } from './throttle.js';
 import { byApprover, proposalPayload } from './hooks.js';
@@ -135,7 +135,7 @@ export async function submitReview(ctx, { pull, slug, review, sha256 = null, hea
     if (!maintains && checkedReview.verdict === 'approved') {
       const problem = await approverProblem(forge, pull, entry.sha);
       if (problem) throw new Refused(403, `Pull request #${pull} ${problem}, so a maintainer approves it.`, 'forbidden');
-      const back = await standingSendBack(forge, slug, entry.sha, await forge.comments(pull));
+      const back = await standingSendBack(forge, slug, entry.sha, await reviewComments(forge, pull));
       if (back) throw new Refused(409, `${back.by} sent ${slug} back as it is now; a maintainer approves it, or it changes first.`, 'conflict');
       if (await ctx.lander?.stopped(pull, entry.sha)) throw new Refused(409, `A maintainer stopped the landing of pull request #${pull} as it is now; a maintainer approves it, or it changes first.`, 'conflict');
     }

@@ -70,6 +70,8 @@ const toPull = (p) => ({
 const toCommit = (c) => ({ sha: String(c.sha ?? ''), message: typeof c.commit?.message === 'string' ? c.commit.message : '', date: c.commit?.committer?.date ?? c.commit?.author?.date ?? null });
 
 const FILE_STATUS = { added: 'added', copied: 'added', removed: 'removed', renamed: 'renamed', modified: 'modified', changed: 'modified', unchanged: 'modified' };
+/** Commits with their parents; null when the forge did not list them */
+const toAhead = (commits) => (Array.isArray(commits) && commits.every((c) => typeof c.sha === 'string' && Array.isArray(c.parents)) ? commits.map((c) => ({ sha: c.sha, parents: c.parents.map((p) => String(p.sha)) })) : null);
 const toEntry = (e) => ({ name: String(e.path), type: String(e.type), mode: String(e.mode), sha: String(e.sha) });
 /** @returns {import('./forge.js').PullFile} */
 const toFile = (f) => ({ path: f.filename, status: FILE_STATUS[f.status] || 'modified', previousPath: f.previous_filename ?? null, additions: f.additions ?? 0, deletions: f.deletions ?? 0 });
@@ -238,8 +240,8 @@ export function createGitHubForge(forge, { token = null, fetch, apiUrl, timeoutM
       return toIssue((await client.request('POST', `repos/${repo}/issues`, { body: { title, body, ...(labels.length ? { labels } : {}) }, what: `an issue in ${forge.repo}` })).body);
     },
 
-    async pullFiles(n) {
-      return (await client.list(`repos/${repo}/pulls/${n}/files?per_page=${PER_PAGE}`, { what: `the files of ${pullWhat(n)}`, whole: true })).map(toFile);
+    async pullFiles(n, { whole = false } = {}) {
+      return (await client.list(`repos/${repo}/pulls/${n}/files?per_page=${PER_PAGE}`, { what: `the files of ${pullWhat(n)}`, whole })).map(toFile);
     },
 
     async compare(base, head) {
@@ -251,8 +253,8 @@ export function createGitHubForge(forge, { token = null, fetch, apiUrl, timeoutM
       return (await client.list(`repos/${repo}/pulls/${n}/commits?per_page=${PER_PAGE}`, { what: `the commits of ${pullWhat(n)}` })).map(toCommit);
     },
 
-    async comments(n, { since } = {}) {
-      return (await client.list(`repos/${repo}/issues/${n}/comments?per_page=${PER_PAGE}${since ? `&since=${enc(since)}` : ''}`, { what: `the comments on #${n} in ${forge.repo}`, whole: true })).map(toComment);
+    async comments(n, { since, whole = false } = {}) {
+      return (await client.list(`repos/${repo}/issues/${n}/comments?per_page=${PER_PAGE}${since ? `&since=${enc(since)}` : ''}`, { what: `the comments on #${n} in ${forge.repo}`, whole })).map(toComment);
     },
 
     async comment(n, body) {
@@ -345,10 +347,9 @@ export function createGitHubForge(forge, { token = null, fetch, apiUrl, timeoutM
       return { id: String(made.id), url: made.html_url, draft: made.draft === true };
     },
 
-    async mergeBase(base, sha) {
-      const { status, body } = await client.request('GET', `repos/${repo}/compare/${enc(base)}...${enc(sha)}`, { what: `where ${sha.slice(0, 7)} left ${base}`, allow: [404] });
-      const found = body?.merge_base_commit?.sha;
-      return status !== 404 && typeof found === 'string' && found ? found : null;
+    async ahead(base, sha) {
+      const { status, body } = await client.request('GET', `repos/${repo}/compare/${enc(base)}...${enc(sha)}`, { what: `the commits of ${sha.slice(0, 7)} that ${base} lacks`, allow: [404] });
+      return status === 404 ? null : { tip: body?.base_commit?.sha ?? null, total: body?.total_commits ?? null, commits: toAhead(body?.commits) };
     },
 
     async tree(sha) {

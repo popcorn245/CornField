@@ -315,8 +315,10 @@ describe('the Forgejo adapter', () => {
     const on = forgeOn;
     const endless = (p) => ({ [`GET /repos/owner/name/${p}?limit=50`]: { headers: { link: `<{origin}/repos/owner/name/${p}?limit=50>; rel="next"` }, body: [] } });
     const forge = await on({ ...endless('pulls/7/files'), ...endless('issues/7/comments') });
-    await forgeError(() => forge.pullFiles(7), 'too-large');
-    await forgeError(() => forge.comments(7), 'too-large');
+    await forgeError(() => forge.pullFiles(7, { whole: true }), 'too-large');
+    await forgeError(() => forge.comments(7, { whole: true }), 'too-large');
+    expect(await forge.pullFiles(7)).toEqual([]);
+    expect(await forge.comments(7)).toEqual([]);
   });
 
   it('tree(): every page, and an error when a page is missing', async () => {
@@ -330,22 +332,17 @@ describe('the Forgejo adapter', () => {
     await forgeError(() => forge.tree('main'), 'invalid');
   });
 
-  it('mergeBase(): the one commit the change left the branch at, through a merge of the branch too, or null', async () => {
-    const id = (c) => c.repeat(40);
-    const [head, mid, left, main, lone] = ['a', 'b', 'c', 'd', 'e'].map(id);
-    const commit = (sha, ...parents) => ({ sha, parents: parents.map((p) => ({ sha: p })) });
-    const cmp = (from, to, commits, total = commits.length) => ({ [`GET /repos/owner/name/compare/${from}...${to}`]: { body: { total_commits: total, commits } } });
+  it('ahead(): the commits a head has and the branch lacks, against the branch\'s own commit, or null', async () => {
+    const [x, y, z] = ['a', 'b', 'c'].map((c) => c.repeat(40));
     const forge = await forgeOn({
-      ...cmp('main', mid, [commit(mid, left)]),
-      ...cmp('main', head, [commit(head, mid, main), commit(mid, left)]), ...cmp(main, left, []), ...cmp(left, main, [commit(main, left)]),
-      ...cmp('main', left, []),
-      ...cmp('main', lone, [commit(lone, left)], 2),
+      'GET /repos/owner/name/branches/main': { body: { name: 'main', commit: { id: z } } },
+      [`GET /repos/owner/name/compare/${z}...${x}`]: { body: { total_commits: 1, commits: [{ sha: x, parents: [{ sha: y }] }] } },
+      [`GET /repos/owner/name/compare/${z}...${y}`]: { body: { total_commits: 1, commits: [{ sha: y }] } },
     });
-    expect(await forge.mergeBase('main', mid)).toBe(left);
-    expect(await forge.mergeBase('main', head)).toBe(main);
-    expect(await forge.mergeBase('main', left)).toBe(left);
-    expect(await forge.mergeBase('main', lone)).toBe(null); // not every commit was listed
-    expect(await forge.mergeBase('main', id('f'))).toBe(null);
+    expect(await forge.ahead('main', x)).toEqual({ tip: z, total: 1, commits: [{ sha: x, parents: [y] }] });
+    expect((await forge.ahead('main', y)).commits).toBe(null); // no parents said
+    expect(await forge.ahead('main', z)).toBe(null);
+    expect(await forge.ahead('gone', x)).toBe(null);
   });
 
   it('refuses a file over the limit, by Content-Length or counted as it streams', async () => {

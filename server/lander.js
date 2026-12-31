@@ -49,7 +49,7 @@ import { ForgeError, isGreen, isMaintainer } from './forge.js';
 import { approverProblem, isApprover } from './approvers.js';
 import { findMaintainerForge } from './maintainer-forge.js';
 import { landPull, mergeMethodOf } from './forge-actions.js';
-import { latestReview, postNote, proposalHash } from './reviews.js';
+import { latestReview, postNote, proposalHash, reviewComments } from './reviews.js';
 import { pullProposals, readPullProposal } from './proposal-pulls.js';
 import { sameOrigin } from './proposals.js';
 import { Refused, countAttempt } from './throttle.js';
@@ -148,7 +148,7 @@ export function createLander({ config, where, auth, hooks = null, now = Date.now
   async function notApproved(forge, pull) {
     const entries = await pullProposals(forge, folder, pull);
     if (!entries.length) return null;
-    const comments = await forge.comments(pull.number);
+    const comments = await reviewComments(forge, pull.number);
     const asked = new Map();
     const out = [];
     for (const e of entries) {
@@ -242,11 +242,12 @@ export function createLander({ config, where, auth, hooks = null, now = Date.now
       let forApprover = null;
       if (!isMaintainer(permission)) {
         if (!isApprover(forge.approvers, me.login, permission, me.id)) return leftOpen(job, `${oneLine(me.login, NAME_MAX)} is not a maintainer of the repo now`, forge);
+        // Asked first: with nobody to land it, the pull request is not read commit by commit at every look
+        const found = await findMaintainerForge({ auth, repo, now });
+        if (!found) return log(`#${job.pull} waits`, 'no maintainer is signed in to land what a spec approver approved');
         const problem = await approverProblem(forge, job.pull, job.sha);
         if (problem) return leftOpen(job, `it ${oneLine(problem, 250)}, so a maintainer lands it`, forge);
         forApprover = { base: await forge.defaultBranch() };
-        const found = await findMaintainerForge({ auth, repo, now });
-        if (!found) return log(`#${job.pull} waits`, 'no maintainer is signed in to land what a spec approver approved');
         by = found;
       }
       // Every proposal of the PR approved as it is now, not only the one that started this: else it waits, saying nothing
