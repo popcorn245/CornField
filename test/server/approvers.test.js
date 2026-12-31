@@ -128,7 +128,7 @@ describe('spec approvers', () => {
     if (method === 'GET' && p === '/pulls') return { body: world.pull.state === 'open' ? [world.pull] : [] };
     if (method === 'GET' && p === '/pulls/40/files') return { body: [{ filename: PATH, status: 'added' }] };
     // What the pull request holds is read from its commit, wherever its own list of files stands
-    if (method === 'GET' && p.startsWith('/compare/')) { const commits = world.commits ?? [[p.split('...')[1], BASE]]; return { body: { base_commit: { sha: world.main }, total_commits: world.total ?? commits.length, commits: commits.map(([sha, ...parents]) => ({ sha, parents: parents.map((s) => ({ sha: s })) })) } }; }
+    if (method === 'GET' && p.startsWith('/compare/')) { const commits = p.endsWith(`...${BASE}`) ? [] : world.commits ?? [[p.split('...')[1], BASE]]; return { body: { base_commit: { sha: world.main }, total_commits: world.total ?? commits.length, commits: commits.map(([sha, ...parents]) => ({ sha, parents: parents.map((s) => ({ sha: s })) })) } }; }
     const tree = /^\/git\/trees\/([0-9a-f]+)$/.exec(p);
     if (method === 'GET' && tree) return git.trees.has(tree[1]) ? { body: { sha: tree[1], tree: git.trees.get(tree[1]), truncated: world.cut === true } } : { status: 404, body: { message: 'Not Found' } };
     if (method === 'GET' && p === '/issues/40/comments') return { body: world.comments };
@@ -504,6 +504,17 @@ describe('the rules on their own', () => {
     const landed = (files) => approverProblem({ ...forge, pullFiles: async () => files }, 1, 'b', { ...pull, mergedAt: '2026-11-03T09:00:00Z' });
     expect(await landed([{ path: 'docs/specs/a.md', previousPath: null }])).toBe(null);
     expect(await landed([{ path: 'docs/specs/a.md', previousPath: 'AGENTS.md' }])).toContain('AGENTS.md');
+  });
+  it('a line of commits starts at one the default branch has, and at its newest where the repo rebases', async () => {
+    const pull = { base: { ref: 'main' }, mergedAt: null };
+    const files = { a: [], c1: ['docs'], c2: ['docs', 'more'], tip: ['x'] };
+    const tree = async (sha) => (files[sha] ? [{ name: 'docs', type: 'tree', mode: '040000', sha: `${sha}/docs` }] : sha.endsWith('/docs') ? [{ name: 'specs', type: 'tree', mode: '040000', sha: sha.replace('/docs', '/specs') }] : files[sha.split('/')[0]].filter((n) => n !== 'x').map((n) => ({ name: `${n}.md`, type: 'blob', mode: '100644', sha: `${n}1` })));
+    const line = { tip: 'tip', total: 2, commits: [{ sha: 'c2', parents: ['c1'] }, { sha: 'c1', parents: ['a'] }] };
+    const forge = (mergeMethod, start, tip = 'tip') => ({ approverRules: { paths: ['docs/specs'], mergeMethod }, defaultBranch: async () => 'main', ahead: async (_, sha) => (sha === 'c2' ? { ...line, tip } : { tip, total: start, commits: [] }), tree });
+    for (const method of [undefined, 'merge', 'squash', 'fast-forward-only']) expect(await approverProblem(forge(method, 0), 1, 'c2', pull), method).toBe(null);
+    expect(await approverProblem(forge('rebase', 0), 1, 'c2', pull)).toBe('is behind main (rebase it first)');
+    expect(await approverProblem(forge('rebase', 0, 'a'), 1, 'c2', pull)).toBe(null);
+    for (const start of [1, null]) expect(await approverProblem(forge('merge', start), 1, 'c2', pull)).toMatch(/cannot be compared/);
   });
   it('the one write is a review', () => {
     expect(approverMay('PUT', '/proposals/0001-a/review')).toBe(true);

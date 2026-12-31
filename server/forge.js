@@ -300,8 +300,8 @@ export function wrap(a, forge) {
     repo: forge.repo,
     /** The spec approvers' logins (server/approvers.js `forgeOf`): whose reviews count besides the maintainers' */
     approvers: Object.freeze([...(forge.approvers ?? [])]),
-    /** What such an approval may cover (`paths`), and whether it starts a run (`builds`) */
-    approverRules: Object.freeze({ paths: Object.freeze([...(forge.approverRules?.paths ?? [])]), builds: forge.approverRules?.builds === true }),
+    /** What such an approval may cover (`paths`), whether it starts a run (`builds`), and how the repo merges (`mergeMethod`) */
+    approverRules: Object.freeze({ paths: Object.freeze([...(forge.approverRules?.paths ?? [])]), builds: forge.approverRules?.builds === true, mergeMethod: forge.approverRules?.mergeMethod ?? null }),
     me: async () => a.me(),
     permission: async (repo, login) => {
       if (!REPO.test(String(repo))) throw invalid('A repo is "owner/name".');

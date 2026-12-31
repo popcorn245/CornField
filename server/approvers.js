@@ -18,7 +18,7 @@ import { ForgeError, isMaintainer } from './forge.js';
 const lower = (v) => String(v ?? '').toLowerCase();
 
 /** `config.forge` as `createForge` takes it, with who the approvers are and what they may approve, so a review read through that forge can count theirs */
-export const forgeOf = (config) => (config.forge ? { ...config.forge, approvers: config.approvers?.logins ?? [], approverRules: { paths: config.approvers?.paths ?? [], builds: config.approvers?.builds === true } } : config.forge);
+export const forgeOf = (config) => (config.forge ? { ...config.forge, approvers: config.approvers?.logins ?? [], approverRules: { paths: config.approvers?.paths ?? [], builds: config.approvers?.builds === true, mergeMethod: config.forge.mergeMethod } } : config.forge);
 
 /** @typedef {string | { login: string, id: string | number }} Listed an approver as the config lists them: by login, or by login and the forge's id for the account */
 
@@ -150,6 +150,13 @@ export async function approverProblem(forge, n, sha, read) {
     let at = sha;
     while (parentOf.has(at) && line.length < ahead.total) { line.push(at); at = /** @type {string} */ (parentOf.get(at)); }
     if (!at || parentOf.has(at) || line.length !== ahead.total) return unsure;
+    if (at !== ahead.tip) {
+      // A rebase makes the commits anew on the default branch as it is now, so only a line that starts there lands as it was checked
+      if (forge.approverRules?.mergeMethod === 'rebase') return `is behind ${main} (rebase it first)`;
+      // The line starts at a commit the default branch has
+      const start = await forge.ahead(main, at);
+      if (start?.total !== 0) return unsure;
+    }
     const tree = treeReader(forge);
     for (const commit of line.reverse()) {
       await changesBetween(tree, folders, /** @type {string} */ (parentOf.get(commit)), commit, out);
