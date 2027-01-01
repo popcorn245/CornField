@@ -1,0 +1,220 @@
+{
+  "version": 1,
+  "spec": "0019",
+  "title": "Explore",
+  "summary": "One question about the code, answered in one go: the source that matters, the path between its parts, what depends on it, and what the map knows that code does not (what it is for, which open proposals are about to change it). The same engine answers a command, one MCP tool for coding agents, and a search on the map. It takes its method from Google's SpannerCG, without Spanner: the index is built in memory from the working tree.",
+  "nodes": {
+    "add": [
+      {
+        "id": "core-core-code-graph",
+        "label": "code-graph.js",
+        "type": "core",
+        "parent": "pkg-core",
+        "file": "core/code-graph.js",
+        "desc": "The code graph: a repo's symbols and the links between them, built in memory from the files it is handed. An import is followed to the export it names, never guessed (spec 0019 D2)."
+      },
+      {
+        "id": "core-core-explore",
+        "label": "explore.js",
+        "type": "core",
+        "parent": "pkg-core",
+        "file": "core/explore.js",
+        "desc": "One question, one capped answer: the nodes it is about, the path, the source with line numbers, what depends on it, and the open proposals that touch it (spec 0019 D3, D4)."
+      },
+      {
+        "id": "core-cli-mcp",
+        "label": "mcp.js",
+        "type": "core",
+        "parent": "pkg-cli",
+        "file": "cli/mcp.js",
+        "desc": "cornfield mcp: the one tool cornfield_explore for coding agents, over stdio; read only, no port and no network (spec 0019 D5)."
+      },
+      {
+        "id": "core-server-explore",
+        "label": "explore.js",
+        "type": "core",
+        "parent": "pkg-server",
+        "file": "server/explore.js",
+        "desc": "GET /api/explore behind the sign-in guard: an answer as nodes, symbols and line numbers, never source (spec 0019 D6)."
+      },
+      {
+        "id": "page-doc-docs-explore",
+        "label": "/docs/explore",
+        "type": "page",
+        "parent": "app-docs",
+        "file": "docs/explore.md",
+        "desc": "Explore: asking the code and the map one question, from the command line, from an agent and on the map (docs/explore.md)."
+      }
+    ],
+    "change": [
+      {
+        "id": "core-cli-cornfield",
+        "set": {
+          "desc": "The cornfield command, run against a repo: serve, sync, validate, status, proposal, review, notes, docs, and now explore (ask the code and the map) and mcp (the same for coding agents). (cli/cornfield.js)"
+        },
+        "why": "explore and mcp are two new commands over one engine"
+      },
+      {
+        "id": "core-explorer-pieces-search",
+        "set": {
+          "desc": "Search as a piece (spec 0011 D3; spec 0008 D3 and D4), which now also offers to explore a question and lights the answer on the map (spec 0019 D6). (explorer/pieces/search.js)"
+        },
+        "why": "a person asks where they already search"
+      },
+      {
+        "id": "core-explorer-pieces-node-panel",
+        "set": {
+          "desc": "The node panel as a piece (spec 0011 D3): what the node is and what the map knows about it, now with Inside: its file's exported symbols and how many files use each (spec 0019 D6). (explorer/pieces/node-panel.js)"
+        },
+        "why": "the map stops at the file today; this shows who uses each part of it"
+      }
+    ]
+  },
+  "edges": {
+    "add": [
+      {
+        "from": "core-core-explore",
+        "to": "core-core-code-graph",
+        "label": "imports"
+      },
+      {
+        "from": "core-core-explore",
+        "to": "core-core-proposal",
+        "label": "reads the open proposals"
+      },
+      {
+        "from": "core-core-explore",
+        "to": "core-core-mentions",
+        "label": "a file's node"
+      },
+      {
+        "from": "core-core-code-graph",
+        "to": "core-core-repo",
+        "label": "reads the files"
+      },
+      {
+        "from": "core-cli-cornfield",
+        "to": "core-core-explore",
+        "label": "explore"
+      },
+      {
+        "from": "core-cli-cornfield",
+        "to": "core-cli-mcp",
+        "label": "mcp"
+      },
+      {
+        "from": "core-cli-mcp",
+        "to": "core-core-explore",
+        "label": "imports"
+      },
+      {
+        "from": "core-server-explore",
+        "to": "core-core-explore",
+        "label": "imports"
+      },
+      {
+        "from": "core-server-server",
+        "to": "core-server-explore",
+        "label": "GET /api/explore"
+      },
+      {
+        "from": "core-explorer-pieces-search",
+        "to": "core-server-explore",
+        "label": "GET /api/explore"
+      },
+      {
+        "from": "core-explorer-pieces-node-panel",
+        "to": "core-server-explore",
+        "label": "GET /api/explore (Inside)"
+      }
+    ]
+  },
+  "links": [
+    {
+      "label": "SpannerCG, where the method comes from",
+      "href": "https://github.com/cloudspannerecosystem/spannercg"
+    },
+    {
+      "label": "Google's post, with its own numbers",
+      "href": "https://cloud.google.com/blog/products/databases/cut-ai-coding-agent-token-costs-with-code-graphs-on-spanner"
+    }
+  ],
+  "scenarios": [
+    {
+      "id": "an-agent-asks-before-it-edits",
+      "title": "An agent asks before it edits the proxy",
+      "actor": "agent",
+      "steps": [
+        {
+          "node": "core-cli-mcp",
+          "text": "Asked to add a header to proxied requests, the agent calls cornfield_explore once: \"how does the proxy send a request on?\""
+        },
+        {
+          "edge": {
+            "from": "core-cli-mcp",
+            "to": "core-core-explore"
+          },
+          "text": "The tool hands the question to the engine the command line uses."
+        },
+        {
+          "edge": {
+            "from": "core-core-explore",
+            "to": "core-core-code-graph"
+          },
+          "text": "The index is already in memory; files changed since the last call are read again, so the agent's own uncommitted edits are in it."
+        },
+        {
+          "node": "core-core-explore",
+          "text": "The engine ranks the symbols, follows the links between them, and keeps their own lines with line numbers."
+        },
+        {
+          "edge": {
+            "from": "core-core-explore",
+            "to": "core-core-proposal"
+          },
+          "text": "It finds that spec 0017 is going to change server/proxy.js, and says so in the answer."
+        },
+        {
+          "node": "core-cli-mcp",
+          "text": "One capped answer comes back: what the proxy is for, its path, its source, what depends on it, and the proposal to read first. What did not fit is listed by name."
+        }
+      ]
+    },
+    {
+      "id": "a-maintainer-sees-what-the-agent-saw",
+      "title": "A maintainer opens what the agent was told",
+      "actor": "maintainer",
+      "steps": [
+        {
+          "node": "core-explorer-pieces-search",
+          "text": "The maintainer opens the answer's address, or types the same question in search and chooses Explore."
+        },
+        {
+          "edge": {
+            "from": "core-explorer-pieces-search",
+            "to": "core-server-explore"
+          },
+          "text": "The page asks for the answer, signed in like every other route."
+        },
+        {
+          "edge": {
+            "from": "core-server-explore",
+            "to": "core-core-explore"
+          },
+          "text": "The same engine answers. The route sends nodes, symbols and line numbers, and no source."
+        },
+        {
+          "node": "core-explorer-pieces-search",
+          "text": "The nodes light up, the path is drawn along the map's lines, and what depends on them has a quieter mark."
+        },
+        {
+          "edge": {
+            "from": "core-explorer-pieces-node-panel",
+            "to": "core-server-explore"
+          },
+          "text": "In the node panel, Inside lists the file's exports and how many files use each. Picking one lights only those files."
+        }
+      ]
+    }
+  ]
+}
